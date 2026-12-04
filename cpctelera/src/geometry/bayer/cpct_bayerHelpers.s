@@ -27,6 +27,8 @@
 
 .include "macros/cpct_undocumentedOpcodes.h.s"
 
+.area   _CODE
+
 ;;-------------------------------------------------------------------------------
 ;; Common methods for Bayer drawing APIs
 ;;-------------------------------------------------------------------------------
@@ -206,7 +208,7 @@ cpct_drawBayerLineFastBox_asm::
     call    b_setScreenOctetFromSubpixels       ;; [5] Modify first octet from Left subpixel to last
     xor     a                                   ;; [1] A = 0
     ld__iyh_a                                   ;; [2] Set Left subpixel to 0 for last octet
-
+;; Fast repeat block of full octet in D to screen adress HL
 bh_jumpRepeat:
 bh_jmpBlock=. + 1
     jp      bh_lastOctet                        ;; [3] (SMC) Jumps to correct amount of octet to draw
@@ -218,7 +220,8 @@ bh_lastOctet:
     ld__c_ixh                                   ;; [2] C = rightsubpixel
     ld__a_iyh                                   ;; [2] A = current left subpixel (either input or 0)
 
-;; Set an octet subpixels from a to c with color in d
+;; Set an octet subpixels from a to c with full octet to use in d
+;; Used as a subroutine and exit of method.
 b_setScreenOctetFromSubpixels:                  
     push    hl                                  ;; [4] Preserve hl = screen adress
     ld      b,#0                                ;; [2] reset b
@@ -249,6 +252,7 @@ b_setScreenOctetFromSubpixels:
 ;;
 ;;    Do the comparison of 2 signed 16 bit values.
 ;;    Returns normal 8 bit comparison flag values.
+;;    Carry flag if HL < DE. Zero flag if HL == DE
 ;;
 ;;   Input:
 ;;    HL = Input value
@@ -261,8 +265,6 @@ b_setScreenOctetFromSubpixels:
 ;;    
 ;; Timings
 ;;     17 NOPS max
-
-;; Compare signed 16-bit HL with signed 16-bit DE; carry means HL < DE. z means HL == DE
 cpct_compareSigned16_asm::                      ;; Shared signed-coordinate comparison helper.
     ld      a,h                                 ;; [1] Load HL's high byte.
     xor     #0x80                               ;; [2] Bias its sign bit for unsigned ordering.
@@ -289,12 +291,12 @@ cpct_compareSigned16_asm::                      ;; Shared signed-coordinate comp
 ;;    B = Y row (unsigned value)
 ;;   
 ;;   Output
-;;    (bayer_screenY) and HL = Screen adress of row if Y >=0, start screen adress if Y<0
+;;    (bayer_screenY) and HL = Screen adress of row
 ;;    
 ;;    Modified AF BC DE 
 ;;    
 ;; Timings
-;;     21 NOP (+ call to cpct_getScreenPtr_asm 37 NOP)
+;;     21 NOP (+ call to cpct_getScreenPtr_asm 35 NOP)
 
 cpct_compScreenLine_asm::
     ld      de,(geomStartScreen)                ;; [6] Get stored start screen

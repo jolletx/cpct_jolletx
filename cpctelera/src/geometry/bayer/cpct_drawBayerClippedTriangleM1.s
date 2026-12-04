@@ -65,5 +65,8 @@ cpct_drawBayerClippedTriangleM1_asm::
     ld      e,a                                 ;; [1] E = Nbpoints of polygon
     ld      hl,#bayer7PointBuffer               ;; [3] HL = Generated polygon definition
     call    cpct_drawBayerPolygonM1_asm         ;; [5] draw the Bayer polygon
+
     ret                                         ;; [3] Return
-bayer7PointBuffer:: .ds 28                      ;; (28) Buffer with capacity for seven points
+
+.area _DATA
+bayer7PointBuffer:  .ds 28                      ;; (28) Buffer with capacity for seven points

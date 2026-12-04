@@ -25,6 +25,7 @@
 ;;
 .include "macros/cpct_undocumentedOpcodes.h.s"
 
+.area   _CODE
 cpct_setBayerMatrixM1_asm::
 
 .include /cpct_setBayerMatrixM1.asm/

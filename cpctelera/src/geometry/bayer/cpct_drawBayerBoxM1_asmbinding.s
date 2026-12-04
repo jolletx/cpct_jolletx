@@ -24,6 +24,7 @@
 ;;  0 microSecs, 0 bytes
 ;;
 
+.area   _CODE
 cpct_drawBayerBoxM1_asm::
 
 .include /cpct_drawBayerBoxM1.asm/

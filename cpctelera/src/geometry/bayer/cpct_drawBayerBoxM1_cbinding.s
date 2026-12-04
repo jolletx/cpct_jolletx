@@ -25,6 +25,7 @@
 ;;  10 microSecs, 3 bytes
 ;;
 
+.area   _CODE
 _cpct_drawBayerBoxM1::
     pop     af                                  ;; [3] Retrieve return adress
     pop     bc                                  ;; [3] Retrieve C = y0 and B = y1

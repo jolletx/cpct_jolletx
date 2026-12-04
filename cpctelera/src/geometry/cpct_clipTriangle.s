@@ -243,28 +243,24 @@ ct_pass_done:
     jp      nz,ct_pass_loop                     ;; [3] Start the next rectangle-edge pass.
 
     ;; Copy the final cyclic point list to the caller's output buffer.
-    ld      a,(geomNbInput)                     ;; [4] Restore the final vertex count for return.
+    ld      a,(geomNbInput)                     ;; [4] A = final vertex count for return.
     add     a,a                                 ;; [1] Multiply by four bytes per vertex.
     add     a,a                                 ;; [1] Multiply by four bytes per vertex.
-    ld      b,a                                 ;; [1] Set the final copy byte count.
-    ld      hl,(geomCurrentPtr)                 ;; [5] Load the final cyclic polygon buffer.
-    ld      de,(geomOutputPtr)                  ;; [6] Load the caller output polygon.
-ct_copy_output:
-    ld      a,(hl)                              ;; [2] Continue the clipping subroutine's polygon transform.
-    ld      (de),a                              ;; [2] Continue the clipping subroutine's polygon transform.
-    inc     hl                                  ;; [2] Continue the clipping subroutine's polygon transform.
-    inc     de                                  ;; [2] Continue the clipping subroutine's polygon transform.
-    djnz    ct_copy_output                      ;; [3/4] Continue the clipping subroutine's polygon transform.
-    ld      a,(geomNbInput)                     ;; [4] Continue the clipping subroutine's polygon transform.
-    jp      ct_return                           ;; [3] Continue the clipping subroutine's polygon transform.
+    ld      b,#0                                ;; [2] B = 0
+    ld      c,a                                 ;; [1] BC = Set the final copy byte count.
+    ld      hl,(geomCurrentPtr)                 ;; [5] HL = Latest cyclic polygon buffer.
+    ld      de,(geomOutputPtr)                  ;; [6] DE = Caller output polygon buffer.
+    ldir                                        ;; [] Copy final to Ouput 
+    ld      a,(geomNbInput)                     ;; [4] A = final vertex count (C return value)
+    jr      ct_return                           ;; [2] Jump to exit.
 
 ct_return_empty:
-    xor     a                                   ;; [1] Return zero vertices.
+    xor     a                                   ;; [1] Return zero vertices if needed.
 ct_return:
     ret                                         ;; [3] Continue the clipping subroutine's polygon transform.
 
 ;; A = point index; returns HL = source point address.
-ct_getSrcPoint::
+ct_getSrcPoint:
     ld      l,a                                 ;; [1] Place source index in HL low byte.
     ld      h,#0                                ;; [2] Clear HL high byte.
     add     hl,hl                               ;; [3] Multiply the index by four bytes per point.
@@ -274,7 +270,7 @@ ct_getSrcPoint::
     ret                                         ;; [3] Return the source vertex pointer.
 
 ;; A = point index; returns HL = destination point address.
-ct_getDstPoint::
+ct_getDstPoint:
     ld      l,a                                 ;; [1] Place destination index in HL low byte.
     ld      h,#0                                ;; [2] Clear HL high byte.
     add     hl,hl                               ;; [3] Multiply the index by four bytes per point.
@@ -283,7 +279,7 @@ ct_getDstPoint::
     add     hl,de                               ;; [3] Resolve the destination vertex address.
     ret                                         ;; [3] Return the destination vertex pointer.
 
-ct_loadPrevPoint::
+ct_loadPrevPoint:
     ld      e,(hl)                              ;; [2] Read previous vertex Y low byte.
     inc     hl                                  ;; [2] Move to previous vertex Y high byte.
     ld      d,(hl)                              ;; [2] Read previous vertex Y high byte.
@@ -296,7 +292,7 @@ ct_loadPrevPoint::
     ret                                         ;; [3] Return with the previous vertex loaded.
 
 ;; Returns A=1 when (ct_testX,ct_testY) is within the current inclusive edge.
-ct_isInside::
+ct_isInside:
     ld      a,(geomStep)                        ;; [4] Select the active clipping edge.
     or      a                                   ;; [1] Clear carry before boundary comparison.
     jr      z,ct_insideLeft                     ;; [2/3] Use the left half-plane rule.
@@ -345,7 +341,7 @@ ct_insideYes:
     ld      a,#1                                ;; [2] Continue the clipping subroutine's polygon transform.
     ret                                         ;; [3] Continue the clipping subroutine's polygon transform.
 
-ct_setAppendCurrent::
+ct_setAppendCurrent:
     ld      hl,(geomCurrentX)                   ;; [5] Prepare the current vertex X for append.
     ld      (ct_appendX),hl                     ;; [5] Set the candidate append X.
     ld      hl,(geomCurrentY)                   ;; [5] Prepare the current vertex Y for append.
@@ -353,7 +349,7 @@ ct_setAppendCurrent::
     ret                                         ;; [3] Return with the current point selected.
 
 ;; Append a point, suppressing consecutive duplicates.
-ct_appendPoint::
+ct_appendPoint:
     ld      a,(ct_dstCount)                     ;; [4] Read the old destination count.
     or      a                                   ;; [1] Clear carry before coordinate comparison.
     jr      z,ct_appendCapacity                 ;; [2/3] Reserve the first destination slot.
@@ -403,7 +399,7 @@ ct_appendOverflow:
     ld      (ct_overflow),a                     ;; [4] Continue the clipping subroutine's polygon transform.
     ret                                         ;; [3] Continue the clipping subroutine's polygon transform.
 
-ct_removeClosingDuplicate::
+ct_removeClosingDuplicate:
     ld      a,(ct_dstCount)                     ;; [4] Read the count containing the duplicate.
     cp      #2                                  ;; [2] Test whether a closing comparison is possible.
     ret     c                                   ;; [2/4] Keep the short list unchanged.
@@ -448,7 +444,7 @@ ct_removeClosingDuplicate::
 
 ;; Compute the crossing point for the active half-plane.
 ;; Uses cpct_clipLine's shared exact rounded multiply/divide helper.
-ct_intersection::
+ct_intersection:
     ld      a,(geomStep)                        ;; [4] Select the active clipping edge.
     or      a                                   ;; [1] Test the axis-selection flag.
     jr      z,ct_intersectLeft                  ;; [2/3] Prepare left-boundary intersection inputs.
@@ -561,7 +557,7 @@ ct_intersectionOnY:
     ret                                         ;; [3] Prepare one of the active clipping-edge intersection branches.
 
 ;; HL = signed value; returns its unsigned magnitude in HL.
-ct_absHL::
+ct_absHL:
     bit     7,h                                 ;; [2] Test whether the axis distance is negative.
     ret     z                                   ;; [2/4] Keep the positive magnitude.
     xor     a                                   ;; [1] Prepare signed-distance negation.

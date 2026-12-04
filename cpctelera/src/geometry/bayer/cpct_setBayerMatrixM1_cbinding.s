@@ -26,6 +26,7 @@
 ;;
 .include "macros/cpct_undocumentedOpcodes.h.s"
 
+.area   _CODE
 _cpct_setBayerMatrixM1::
 
     pop     af                                  ;; [3] Retrieve return adress
