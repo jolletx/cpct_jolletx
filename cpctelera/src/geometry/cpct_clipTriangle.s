@@ -121,7 +121,7 @@
 ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
 _cpct_clipTriangle::
 cpct_clipTriangle_asm::
-    ld      (geomOutputPtr),de                  ;; [6] Continue the triangle clipping algorithm.
+    ld      (geomOutputPtr),de                  ;; [6] Store output buffer.
 
     ;; No test on empty clipping rectangle.
 
@@ -134,12 +134,13 @@ cpct_clipTriangle_asm::
     ld      (geomCurrentPtr),hl                 ;; [5] Store the initial source-buffer pointer.
     ld      hl,#ct_bufferB                      ;; [3] Make buffer B the initial destination polygon.
     ld      (geomNextPtr),hl                    ;; [5] Store the initial destination-buffer pointer.
-    ld      a,#3                                ;; [2] Initialize the polygon with three triangle vertices.
+    ld      a,#3                                ;; [2] Initialize the polygon with three vertices.
     ld      (geomNbInput),a                     ;; [4] Record the initial source vertex count.
     xor     a                                   ;; [1] Initialize the pass and overflow state.
     ld      (geomStep),a                        ;; [4] Start with the left clipping edge.
     ld      (ct_overflow),a                     ;; [4] Clear the overflow condition.
 
+; Main loop
 ct_pass_loop:
     xor     a                                   ;; [1] Reset the source-vertex index.
     ld      (ct_dstCount),a                     ;; [4] Begin this clipping pass with no output vertices.
@@ -148,13 +149,20 @@ ct_pass_loop:
     jp      z,ct_return_empty                   ;; [3] Return empty if no vertices survive.
 
     dec     a                                   ;; [1] Select the final vertex as the cyclic previous vertex.
-    call    ct_getSrcPoint                      ;; [5] Resolve the previous cyclic source vertex.
-    call    ct_loadPrevPoint                    ;; [5] Load the previous vertex coordinates.
-    ld      hl,(geomPreviousX)                  ;; [5] Prepare previous X for inside testing.
-    ld      (ct_testX),hl                       ;; [5] Set the X coordinate of the initial test point.
-    ld      hl,(geomPreviousY)                  ;; [5] Prepare previous Y for inside testing.
-    ld      (ct_testY),hl                       ;; [5] Set the Y coordinate of the initial test point.
-    call    ct_isInside                         ;; [5] Classify the previous cyclic vertex.
+    call    ct_getSrcPoint                      ;; [5] HL = previous cyclic source vertex.
+    ld      e,(hl)                              ;; [2] Read previous vertex X low byte.
+    inc     hl                                  ;; [2] Move to previous vertex X high byte.
+    ld      d,(hl)                              ;; [2] Read previous vertex X high byte.
+    ld      (geomPreviousX),de                  ;; [6] Store the cyclic previous vertex X.
+    ld      (ct_testX),de                       ;; [5] Set the X coordinate of the initial test point.
+    inc     hl                                  ;; [2] Move to previous vertex Y high byte.
+    ld      e,(hl)                              ;; [2] Read previous vertex Y low byte.
+    inc     hl                                  ;; [2] Move to previous vertex Y high byte.
+    ld      d,(hl)                              ;; [2] Read previous vertex Y high byte.
+    ld      (geomPreviousY),de                  ;; [6] Store the cyclic previous vertex Y.
+    ld      (ct_testY),de                       ;; [5] Set the Y coordinate of the initial test point.
+
+    call    ct_isInside                         ;; [5] A = State of the previous cyclic vertex.
     ld      (ct_prevInside),a                   ;; [4] Remember the previous inside state.
 
     xor     a                                   ;; [1] Reset the source-vertex index.
@@ -278,18 +286,6 @@ ct_getDstPoint:
     ld      de,(geomNextPtr)                    ;; [6] Load the active destination-buffer base.
     add     hl,de                               ;; [3] Resolve the destination vertex address.
     ret                                         ;; [3] Return the destination vertex pointer.
-
-ct_loadPrevPoint:
-    ld      e,(hl)                              ;; [2] Read previous vertex Y low byte.
-    inc     hl                                  ;; [2] Move to previous vertex Y high byte.
-    ld      d,(hl)                              ;; [2] Read previous vertex Y high byte.
-    ld      (geomPreviousX),de                  ;; [6] Store the cyclic previous vertex X.
-    inc     hl                                  ;; [2] Move to previous vertex Y high byte.
-    ld      e,(hl)                              ;; [2] Read previous vertex Y low byte.
-    inc     hl                                  ;; [2] Move to previous vertex Y high byte.
-    ld      d,(hl)                              ;; [2] Read previous vertex Y high byte.
-    ld      (geomPreviousY),de                  ;; [6] Store the cyclic previous vertex Y.
-    ret                                         ;; [3] Return with the previous vertex loaded.
 
 ;; Returns A=1 when (ct_testX,ct_testY) is within the current inclusive edge.
 ct_isInside:

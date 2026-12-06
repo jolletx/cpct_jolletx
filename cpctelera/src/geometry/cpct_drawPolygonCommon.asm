@@ -1,3 +1,22 @@
+;;-----------------------------LICENSE NOTICE------------------------------------
+;;  This file is part of CPCtelera: An Amstrad CPC Game Engine
+;;  Copyright (C) 2026 Xavier Jollet (@SagaDS)
+;;  Copyright (C) 2026 ronaldo / Fremos / Cheesetea / ByteRealms (@FranGallegoBR)
+;;
+;;  This program is free software: you can redistribute it and/or modify
+;;  it under the terms of the GNU Lesser General Public License as published by
+;;  the Free Software Foundation, either version 3 of the License, or
+;;  (at your option) any later version.
+;;
+;;  This program is distributed in the hope that it will be useful,
+;;  but WITHOUT ANY WARRANTY; without even the implied warranty of
+;;  MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+;;  GNU Lesser General Public License for more details.
+;;
+;;  You should have received a copy of the GNU Lesser General Public License
+;;  along with this program.  If not, see <http://www.gnu.org/licenses/>.
+;;-------------------------------------------------------------------------------
+
 ;; Common implementation for cpct_drawPolygonM0/M1 variants.
 ;; Define macro CallLineMethod to select compact or fast line routine
 ;; before including this file.
@@ -11,8 +30,47 @@
 
 .area _CODE
 
-;; HL = video memory, DE = point list, B = pen, C = point count.
-;; Each point is stored as (u16 x, u16 y). Draws the closing edge.
+;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
+;;
+;; Function: cpct_drawPolygonXXX
+;;
+;;    Draw a polygon defined by a list of vertex on screen.
+;;    
+;;
+;; C Definition:
+;;    void <cpct_drawPolygonXXX>(u16 vmen, u16 *PtArray, u8 NbPoints, u8 pen);
+;;
+;; Input Parameters:
+;;    (2B HL)     vmem     - Video memory  (Typicaly 0xC000)
+;;    (2B DE)     PtArray  - Adress of point array stored as (u16 x, u16 y)
+;;    (1B  C)     NbPoints - Size of PtArray in points
+;;    (1B  B)     pen      - Color pen to use
+;;
+;; Details:
+;;    Draw a polygon of points defined by a list of points.
+;;    Automaticaly draws the closing edge between first and last point.
+;;    All points must be inside screen coordinates as cpct_drawLineXXX is used. 
+;;    All version exists with same definition:
+;;      - cpct_drawPolygonM1   uses cpct_drawLineM1
+;;      - cpct_drawPolygonM0   uses cpct_drawLineM0
+;;      - cpct_drawPolygonM1_f uses cpct_drawLineM1_f
+;;      - cpct_drawPolygonM0_f uses cpct_drawLineM0_f
+;; 
+;; Destroyed Register values:
+;;    AF, BC, DE, HL
+;;
+;; Required memory:
+;;    XXX Bytes
+;;    Uses also cpct_drawLinexxx (+variable) and cpct_geomCommonVariables (+52)
+;;
+;; (start code)
+;;    Case / Coordinates                       | Pixels | microSecs (us) | CPU Cycles
+;;   ---------------------------------------------------------------------------------
+;;    Box x0=0 x1=100 y0=0 y1=4                | 505    | ~1321          | ~
+;;    Box x0=0 x1=319 y0=0 y1=199              | 101    | ~94375         | ~
+;;   ---------------------------------------------------------------------------------
+;; (end code)
+;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
 
     ld      (geomStartScreen),hl                ;; [5] Stores Starting Screen adress
     ld      (geomInputPtr),de                   ;; [6] Stores input Point array adress
