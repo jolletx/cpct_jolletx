@@ -107,17 +107,17 @@
 ;;    AF, BC, DE, HL
 ;;
 ;; Required memory:
-;;    XXX bytes (<cpct_setClipRect> + <cpct_clipLine> + clipping rectangle
-;;    and working data)
+;;    765 bytes code (+ cpc_clipLine prerequisite)
+;;       + 86 bytes data (+ 52 bytes data from cpct_geomCommonVariables prerequisite)
 ;;
-;; Time Measures (Measured from C, including call overhead):
+;; Time Measures (Measured from C, not counting clipLine subRoutine):
 ;; (start code)
 ;;    Case (default clipping rectangle)               | microSecs (us)
-;;   --------------------------------------------------------------------
-;;    Fully inside        (10,10)-(30,50)-(20,90)     | ~xxx
-;;    Fully outside       (-1,-2)-(-9,-4)-(-5,-8)     | ~xxx
-;;    7 points output     (-50,-20) - (400,250)       | ~xxx
-;;   --------------------------------------------------------------------
+;;   -------------------------------------------------------------------------------------
+;;    Fully inside        (10,10)-(30,50)-(20,90)     | ~5387 (no calls to cpct_clipLine)
+;;    Fully outside       (-1,-2)-(-9,-4)-(-5,-8)     | ~806  (no calls to cpct_clipLine)
+;;    7 points output     (-50,-20)-(400,50)-(30,230) | ~9845 (+ 8 calls to cpct_clipLine)
+;;   -------------------------------------------------------------------------------------
 ;; (end code)
 ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
 _cpct_clipTriangle::
@@ -129,7 +129,7 @@ cpct_clipTriangle_asm::
     ;; Copy the input first so the output may alias it.
     ld      de,#ct_bufferA                      ;; [3] Destination is bufferA
     ld      bc,#12                              ;; [3] Triangle is 3 x 4 Bytes
-    ldir                                        ;; [71] Copy (6x11 + 5)
+    ldir                                        ;; [5/6] Copy (6x11 + 5 = 71)
 
     ld      hl,#ct_bufferA                      ;; [3] Make buffer A the initial source polygon
     ld      (geomCurrentPtr),hl                 ;; [5] Store the initial source-buffer pointer
@@ -154,13 +154,13 @@ ct_pass_loop:   ; A contains geomStep from end of loop check
     inc     hl                                  ;; [2] Move to previous vertex X high byte
     ld      d,(hl)                              ;; [2] DE = vertex X
     ld      (geomPreviousX),de                  ;; [6] Store the cyclic previous vertex X
-    ld      (geomX0),de                       ;; [5] Set the X coordinate of the initial test point
+    ld      (geomX0),de                         ;; [6] Set the X coordinate of the initial test point
     inc     hl                                  ;; [2] Move to previous vertex Y low byte
     ld      e,(hl)                              ;; [2] Read previous vertex Y low byte
     inc     hl                                  ;; [2] Move to previous vertex Y high byte
     ld      d,(hl)                              ;; [2] DE =  vertex Y
     ld      (geomPreviousY),de                  ;; [6] Store the cyclic previous vertex Y
-    ld      (geomY0),de                       ;; [5] Set the Y coordinate of the initial test point
+    ld      (geomY0),de                         ;; [6] Set the Y coordinate of the initial test point
 
     call    ct_isInside                         ;; [5] A = State of the previous cyclic vertex
     ld      (ct_prevInside),a                   ;; [4] Remember the previous inside state
@@ -181,13 +181,13 @@ ct_vertex_loop:
     inc     hl                                  ;; [2] Move to the current vertex X high byte
     ld      d,(hl)                              ;; [2] DE = vertex X 
     ld      (geomCurrentX),de                   ;; [6] Store the current vertex X
-    ld      (geomX0),de                       ;; [5] Set the X coordinate of the current test point
+    ld      (geomX0),de                         ;; [6] Set the X coordinate of the current test point
     inc     hl                                  ;; [2] Move to the current vertex Y low byte
     ld      e,(hl)                              ;; [2] Read current vertex Y low byte
     inc     hl                                  ;; [2] Move to the current vertex Y high byte
     ld      d,(hl)                              ;; [2] DE = vertex Y
     ld      (geomCurrentY),de                   ;; [6] Store the current vertex Y
-    ld      (geomY0),de                       ;; [5] Set the Y coordinate of the current test point
+    ld      (geomY0),de                         ;; [6] Set the Y coordinate of the current test point
 
     call    ct_isInside                         ;; [5] A = State of current vertex against the active edge
     ld      (ct_currInside),a                   ;; [4] Remember the current inside state
@@ -254,9 +254,9 @@ ct_pass_done:
     ld      c,a                                 ;; [1] BC = Set the final copy byte count
     ld      hl,(geomCurrentPtr)                 ;; [5] HL = Latest cyclic polygon buffer
     ld      de,(geomOutputPtr)                  ;; [6] DE = Caller output polygon buffer
-    ldir                                        ;; [] Copy final to Ouput 
+    ldir                                        ;; [5/6] Copy final to Ouput  (Max = 6*(4*7-1) + 5 = 167)
     ld      a,(geomNbInput)                     ;; [4] A = final vertex count (C return value)
-    jr      ct_return                           ;; [2] Jump to exit
+    jr      ct_return                           ;; [3] Jump to exit
 
 ct_return_empty:
     xor     a                                   ;; [1] Return zero vertices if needed
@@ -425,9 +425,9 @@ ct_intersection:
     ld      a,(geomStep)                        ;; [4] Select the active clipping edge
     or      a                                   ;; [1] Test the axis-selection flag
     jr      z,ct_intersectLeft                  ;; [2/3] Prepare left-boundary intersection inputs
-    dec     a                                   ;; [2] Test whether this is the right-edge branch
+    dec     a                                   ;; [1] Test whether this is the right-edge branch
     jr      z,ct_intersectRight                 ;; [2/3] Prepare right-boundary intersection inputs
-    dec     a                                   ;; [2] Test whether this is the top-edge branch
+    dec     a                                   ;; [1] Test whether this is the top-edge branch
     jr      z,ct_intersectTop                   ;; [2/3] Prepare top-boundary intersection inputs
 
 ; Use bottom

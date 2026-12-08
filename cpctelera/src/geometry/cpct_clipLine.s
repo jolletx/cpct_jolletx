@@ -418,7 +418,7 @@ md_round:
 md_q_ok:
     push  ix                      ;; [5] HL = q
     pop   hl                      ;; [3] |
-    pop   ix                      ;; [4] Restore IX
+    pop   ix                      ;; [5] Restore IX
 
     ;; Apply sign of t_da
     pop   af                      ;; [3] A = high byte of t_da
@@ -433,14 +433,6 @@ abs_neg:
     ld    h, a                    ;; [1] |
     ret                           ;; [3]
 
-;; Internal shared helper for polygon clipping.
-;; HL = signed coordinate delta, DE = |edge - start|, BC = |end - start|.
-;; Returns the same rounded signed interpolation result as cpct_clipLine.
-cpct_clipLine_intersect::
-    ld    (t_e), de
-    ld    (t_d), bc
-    jp    intersect
-
 ;; ----------------------------------------------------------------------------
 ;; Helper Routine: abs_hl (HL = |HL|, destroys AF)
 ;; ----------------------------------------------------------------------------
@@ -448,6 +440,14 @@ abs_hl:
     bit   7, h                    ;; [2] IF HL >= 0
     ret   z                       ;; [2/4] THEN done
     jr    abs_neg                 ;; [3] ELSE negate
+
+;; Internal shared helper for triangle clipping.
+;; HL = signed coordinate delta, DE = |edge - start|, BC = |end - start|.
+;; Returns the same rounded signed interpolation result as cpct_clipLine.
+cpct_clipLine_intersect::
+    ld    (t_e), de               ;; [6] Stores computed |edge - start|
+    ld    (t_d), bc               ;; [6] Stores computed |end - start|
+    jp    intersect               ;; [3] Jump to Intersection computation
 
 ;; ----------------------------------------------------------------------------
 ;; Helper Routines: md_byte / md_byte_first
