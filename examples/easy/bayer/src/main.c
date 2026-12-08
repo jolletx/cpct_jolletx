@@ -76,7 +76,7 @@ void randomTriangle (u8 rectClip)
     if (!rectClip)
         cpct_setClipRect (0,0,319,199);
     else
-        cpct_setClipRect (40,20,279,179);
+        cpct_setClipRect (70,60,249,139);
 
     for (int i=0 ; i<3; i++)
     {

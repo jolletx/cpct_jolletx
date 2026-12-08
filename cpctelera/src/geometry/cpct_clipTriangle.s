@@ -18,26 +18,27 @@
 .module cpct_geometry
 
 ; Common geometric variables
-.globl geomCurrentPtr           ; Source poinnter
-.globl geomNextPtr              ; Destination pointer
-.globl geomOutputPtr
-.globl geomIndex
-.globl geomStep
-.globl geomCurrentX
-.globl geomCurrentY
-.globl geomX0
-.globl geomY0
-.globl geomX1                 ; Used as Last point X
-.globl geomY1                 ; Used as Last point Y
-.globl geomNbInput
-.globl geomPreviousX
-.globl geomPreviousY
+.globl geomCurrentPtr           ; Buffer Source poinnter (BufferA or B)
+.globl geomNextPtr              ; Buffer Destination pointer (BufferA or B)
+.globl geomNbInput              ; Number of Vertices in current source buffer
+.globl geomOutputPtr            ; Output buffer from input call
+.globl geomIndex                ; vertex index inside current input buffer loop
+.globl geomStep                 ; edge check : 0 = left 1 = up 2 = right 3 = bottom
+.globl geomCurrentX             ; used as a starting point
+.globl geomCurrentY             ;
+.globl geomPreviousX            ; used as an end point
+.globl geomPreviousY            ;
+.globl geomX0                   ; Temporary Point 0 (For inside and Intersection)
+.globl geomY0                   ;
+.globl geomX1                   ; Temporary Point 1 (For Intersection)
+.globl geomY1                   ; 
 
-; Clipping variables
+; Extrernal clipping variables
 .globl clip_xmin
 .globl clip_ymin
 .globl clip_xend
 .globl clip_yend
+
 ; Clipping methods
 .globl cpct_clipLine_intersect
 
@@ -83,7 +84,7 @@
 ;; 5. Append the entering vertex when the crossing changes from outside to inside.
 ;; 6. Repeat for the left, right, top, and bottom clipping edges.
 ;; 7. Swap source and destination buffers after each completed pass.
-;; 8. Suppress duplicate points and reject overflow beyond seven output vertices.
+;; 8. Suppress duplicate points.
 ;; 9. Copy the final polygon to the caller and return its vertex count.
 ;;
 ;; Usage example:
@@ -121,7 +122,7 @@
 ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
 _cpct_clipTriangle::
 cpct_clipTriangle_asm::
-    ld      (geomOutputPtr),de                  ;; [6] Store output buffer.
+    ld      (geomOutputPtr),de                  ;; [6] Store provided target buffer for polygon
 
     ;; No test on empty clipping rectangle.
 
@@ -130,447 +131,421 @@ cpct_clipTriangle_asm::
     ld      bc,#12                              ;; [3] Triangle is 3 x 4 Bytes
     ldir                                        ;; [71] Copy (6x11 + 5)
 
-    ld      hl,#ct_bufferA                      ;; [3] Make buffer A the initial source polygon.
-    ld      (geomCurrentPtr),hl                 ;; [5] Store the initial source-buffer pointer.
-    ld      hl,#ct_bufferB                      ;; [3] Make buffer B the initial destination polygon.
-    ld      (geomNextPtr),hl                    ;; [5] Store the initial destination-buffer pointer.
-    ld      a,#3                                ;; [2] Initialize the polygon with three vertices.
-    ld      (geomNbInput),a                     ;; [4] Record the initial source vertex count.
-    xor     a                                   ;; [1] Initialize the pass and overflow state.
-    ld      (geomStep),a                        ;; [4] Start with the left clipping edge.
-    ld      (ct_overflow),a                     ;; [4] Clear the overflow condition.
+    ld      hl,#ct_bufferA                      ;; [3] Make buffer A the initial source polygon
+    ld      (geomCurrentPtr),hl                 ;; [5] Store the initial source-buffer pointer
+    ld      hl,#ct_bufferB                      ;; [3] Make buffer B the initial destination polygon
+    ld      (geomNextPtr),hl                    ;; [5] Store the initial destination-buffer pointer
+    ld      a,#3                                ;; [2] Initialize the polygon with three vertices
+    ld      (geomNbInput),a                     ;; [4] Record the initial source vertex count
+    xor     a                                   ;; [1] Initialize the pass and overflow state
+    ld      (geomStep),a                        ;; [4] Start with the left clipping edge
 
 ; Main loop
-ct_pass_loop:
-    xor     a                                   ;; [1] Reset the source-vertex index.
-    ld      (ct_dstCount),a                     ;; [4] Begin this clipping pass with no output vertices.
-    ld      a,(geomNbInput)                     ;; [4] Load the source polygon size.
-    or      a                                   ;; [1] Test whether the source polygon is empty.
-    jp      z,ct_return_empty                   ;; [3] Return empty if no vertices survive.
+ct_pass_loop:   ; A contains geomStep from end of loop check
+    xor     a                                   ;; [1] Reset the source-vertex index
+    ld      (ct_dstCount),a                     ;; [4] Begin this clipping pass with no output vertices
+    ld      a,(geomNbInput)                     ;; [4] Load the source polygon size
+    or      a                                   ;; [1] Test whether the source polygon is empty
+    jp      z,ct_return_empty                   ;; [3] Return empty if no vertices survive
 
-    dec     a                                   ;; [1] Select the final vertex as the cyclic previous vertex.
-    call    ct_getSrcPoint                      ;; [5] HL = previous cyclic source vertex.
-    ld      e,(hl)                              ;; [2] Read previous vertex X low byte.
-    inc     hl                                  ;; [2] Move to previous vertex X high byte.
-    ld      d,(hl)                              ;; [2] Read previous vertex X high byte.
-    ld      (geomPreviousX),de                  ;; [6] Store the cyclic previous vertex X.
-    ld      (ct_testX),de                       ;; [5] Set the X coordinate of the initial test point.
-    inc     hl                                  ;; [2] Move to previous vertex Y high byte.
-    ld      e,(hl)                              ;; [2] Read previous vertex Y low byte.
-    inc     hl                                  ;; [2] Move to previous vertex Y high byte.
-    ld      d,(hl)                              ;; [2] Read previous vertex Y high byte.
-    ld      (geomPreviousY),de                  ;; [6] Store the cyclic previous vertex Y.
-    ld      (ct_testY),de                       ;; [5] Set the Y coordinate of the initial test point.
+    dec     a                                   ;; [1] Select the final vertex as the cyclic previous vertex
+    call    ct_getSrcPoint                      ;; [5] HL = previous cyclic source vertex
+    ld      e,(hl)                              ;; [2] Read previous vertex X low byte
+    inc     hl                                  ;; [2] Move to previous vertex X high byte
+    ld      d,(hl)                              ;; [2] DE = vertex X
+    ld      (geomPreviousX),de                  ;; [6] Store the cyclic previous vertex X
+    ld      (geomX0),de                       ;; [5] Set the X coordinate of the initial test point
+    inc     hl                                  ;; [2] Move to previous vertex Y low byte
+    ld      e,(hl)                              ;; [2] Read previous vertex Y low byte
+    inc     hl                                  ;; [2] Move to previous vertex Y high byte
+    ld      d,(hl)                              ;; [2] DE =  vertex Y
+    ld      (geomPreviousY),de                  ;; [6] Store the cyclic previous vertex Y
+    ld      (geomY0),de                       ;; [5] Set the Y coordinate of the initial test point
 
-    call    ct_isInside                         ;; [5] A = State of the previous cyclic vertex.
-    ld      (ct_prevInside),a                   ;; [4] Remember the previous inside state.
+    call    ct_isInside                         ;; [5] A = State of the previous cyclic vertex
+    ld      (ct_prevInside),a                   ;; [4] Remember the previous inside state
 
-    xor     a                                   ;; [1] Reset the source-vertex index.
-    ld      (geomIndex),a                       ;; [4] Start cyclic traversal at vertex zero.
+    xor     a                                   ;; [1] Reset the source-vertex index
+    ld      (geomIndex),a                       ;; [4] Start cyclic traversal at vertex zero
 
 ct_vertex_loop:
-    ld      a,(geomIndex)                       ;; [4] Read the current source-vertex index.
-    ld      b,a                                 ;; [1] Keep the previous state for edge-crossing comparison.
-    ld      a,(geomNbInput)                     ;; [4] Read the active source-polygon size.
-    cp      b                                   ;; [1] Determine whether the edge crosses the clip boundary.
-    jp      z,ct_pass_done                      ;; [3] Finish the pass after processing every vertex.
+    ld      a,(geomIndex)                       ;; [4] A = current source-vertex index
+    ld      b,a                                 ;; [1] Keep the previous state for edge-crossing comparison
+    ld      a,(geomNbInput)                     ;; [4] A =  active source-polygon size
+    cp      b                                   ;; [1] Determine whether the edge crosses the clip boundary
+    jp      z,ct_pass_done                      ;; [3] Finish the pass after processing every vertex
 
-    ld      a,b                                 ;; [1] Select the current source vertex.
-    call    ct_getSrcPoint                      ;; [5] Resolve the current vertex in the source buffer.
-    ld      e,(hl)                              ;; [2] Read current vertex Y low byte.
-    inc     hl                                  ;; [2] Move to the current vertex X high byte.
-    ld      d,(hl)                              ;; [2] Read current vertex Y high byte.
-    ld      (geomCurrentX),de                   ;; [6] Store the current vertex X.
-    inc     hl                                  ;; [2] Move to the current vertex X high byte.
-    ld      e,(hl)                              ;; [2] Read current vertex Y low byte.
-    inc     hl                                  ;; [2] Move to the current vertex X high byte.
-    ld      d,(hl)                              ;; [2] Read current vertex Y high byte.
-    ld      (geomCurrentY),de                   ;; [6] Store the current vertex Y.
+    ld      a,b                                 ;; [1] Select the current source vertex
+    call    ct_getSrcPoint                      ;; [5] Resolve the current vertex in the source buffer
+    ld      e,(hl)                              ;; [2] Read current vertex X low byte
+    inc     hl                                  ;; [2] Move to the current vertex X high byte
+    ld      d,(hl)                              ;; [2] DE = vertex X 
+    ld      (geomCurrentX),de                   ;; [6] Store the current vertex X
+    ld      (geomX0),de                       ;; [5] Set the X coordinate of the current test point
+    inc     hl                                  ;; [2] Move to the current vertex Y low byte
+    ld      e,(hl)                              ;; [2] Read current vertex Y low byte
+    inc     hl                                  ;; [2] Move to the current vertex Y high byte
+    ld      d,(hl)                              ;; [2] DE = vertex Y
+    ld      (geomCurrentY),de                   ;; [6] Store the current vertex Y
+    ld      (geomY0),de                       ;; [5] Set the Y coordinate of the current test point
 
-    ld      hl,(geomCurrentX)                   ;; [5] Prepare current X for half-plane testing.
-    ld      (ct_testX),hl                       ;; [5] Set the X coordinate of the current test point.
-    ld      hl,(geomCurrentY)                   ;; [5] Prepare current Y for half-plane testing.
-    ld      (ct_testY),hl                       ;; [5] Set the Y coordinate of the current test point.
-    call    ct_isInside                         ;; [5] Classify the current vertex against the active edge.
-    ld      (ct_currInside),a                   ;; [4] Remember the current inside state.
+    call    ct_isInside                         ;; [5] A = State of current vertex against the active edge
+    ld      (ct_currInside),a                   ;; [4] Remember the current inside state
 
-    ld      a,(ct_prevInside)                   ;; [4] Load the previous inside state.
-    ld      b,a                                 ;; [1] Keep the previous state for edge-crossing comparison.
-    ld      a,(ct_currInside)                   ;; [4] Load the current inside state.
-    cp      b                                   ;; [1] Determine whether the edge crosses the clip boundary.
-    jr      z,ct_sameSide                       ;; [2/3] Handle two vertices on the same side.
+    ld      a,(ct_prevInside)                   ;; [4] Load the previous inside state
+    ld      b,a                                 ;; [1] Keep the previous state for edge-crossing comparison
+    ld      a,(ct_currInside)                   ;; [4] Load the current inside state
+    cp      b                                   ;; [1] Determine whether the edge crosses the clip boundary
+    jr      z,ct_sameSide                       ;; [2/3] Jump if both vertices on the same side
 
-    call    ct_intersection                     ;; [5] Compute the crossing with the active boundary.
-    call    ct_appendPoint                      ;; [5] Append the crossing point.
-    ld      a,(ct_currInside)                   ;; [4] Load the current inside state.
-    or      a                                   ;; [1] Test whether the current vertex is inside.
-    jr      z,ct_updatePrev                     ;; [2/3] Leave outside-only crossings out of the result.
-    call    ct_setAppendCurrent                 ;; [5] Prepare the entering current vertex.
-    call    ct_appendPoint                      ;; [5] Append the crossing point.
-    jr      ct_updatePrev                       ;; [3] Advance the previous-vertex state.
+    call    ct_intersection                     ;; [5] Compute the crossing point with the active boundary
+    call    ct_appendPoint                      ;; [5] Append the crossing point
+    ld      a,(ct_currInside)                   ;; [4] A = current point inside state
+    or      a                                   ;; [1] Test whether the current vertex is inside
+    jr      z,ct_updatePrev                     ;; [2/3] Leave outside-only crossings out of the result
+    call    ct_setAppendCurrent                 ;; [5] Prepare the entering current vertex
+    call    ct_appendPoint                      ;; [5] Append the crossing point
+    jr      ct_updatePrev                       ;; [3] Jump over same side
 
 ct_sameSide:
-    ld      a,(ct_currInside)                   ;; [4] Load the current inside state.
-    or      a                                   ;; [1] Test whether both vertices are inside.
-    jr      z,ct_updatePrev                     ;; [2/3] Append nothing for two outside vertices.
-    call    ct_setAppendCurrent                 ;; [5] Prepare the inside current vertex.
-    call    ct_appendPoint                      ;; [5] Append the inside vertex.
+    ld      a,(ct_currInside)                   ;; [4] Load the current inside state
+    or      a                                   ;; [1] Test whether both vertices are inside
+    jr      z,ct_updatePrev                     ;; [2/3] Append nothing for two outside vertices
+    call    ct_setAppendCurrent                 ;; [5] Prepare the inside current vertex
+    call    ct_appendPoint                      ;; [5] Append the inside vertex
 
 ct_updatePrev:
-    ld      hl,(geomCurrentX)                   ;; [5] Carry the current vertex into previous X.
-    ld      (geomPreviousX),hl                  ;; [5] Update the previous vertex X.
-    ld      hl,(geomCurrentY)                   ;; [5] Carry the current vertex into previous Y.
-    ld      (geomPreviousY),hl                  ;; [5] Update the previous vertex Y.
-    ld      a,(ct_currInside)                   ;; [4] Carry the current classification forward.
-    ld      (ct_prevInside),a                   ;; [4] Update the previous inside state.
-    ld      a,(geomIndex)                       ;; [4] Read the completed source index.
-    inc     a                                   ;; [1] Advance cyclic traversal.
-    ld      (geomIndex),a                       ;; [4] Record the next source index.
-    jp      ct_vertex_loop                      ;; [3] Process the next source vertex.
+    ld      hl,(geomCurrentX)                   ;; [5] HL = current vertex X
+    ld      (geomPreviousX),hl                  ;; [5] Update previous X with current 
+    ld      hl,(geomCurrentY)                   ;; [5] HL = current vertex Y
+    ld      (geomPreviousY),hl                  ;; [5] Update previous Y with current
+    ld      a,(ct_currInside)                   ;; [4] A = current inside state
+    ld      (ct_prevInside),a                   ;; [4] Update the previous inside state
+    ld      a,(geomIndex)                       ;; [4] A = actual source index
+    inc     a                                   ;; [1] A = A + 1
+    ld      (geomIndex),a                       ;; [4] Store new source index
+    jp      ct_vertex_loop                      ;; [3] Process the next source vertex
 
 ct_pass_done:
-    call    ct_removeClosingDuplicate           ;; [5] Remove the duplicate closing vertex.
-    ld      a,(ct_overflow)                     ;; [4] Check whether the pass overflowed.
-    or      a                                   ;; [1] Test whether the polygon became empty.
-    jp      nz,ct_return_empty                  ;; [3] Reject an oversized clipped polygon.
+    call    ct_removeClosingDuplicate           ;; [5] Remove the duplicate closing vertex
 
-    ld      a,(ct_dstCount)                     ;; [4] Load this pass result count.
-    ld      (geomNbInput),a                     ;; [4] Promote this result to the next source polygon.
-    or      a                                   ;; [1] Test whether the polygon became empty.
-    jp      z,ct_return_empty                   ;; [3] Return immediately when this pass removed all vertices.
+    ld      a,(ct_dstCount)                     ;; [4] A = destination vertex count
+    ld      (geomNbInput),a                     ;; [4] Set new current nb point from destination
+    or      a                                   ;; [1] Test whether the polygon became empty
+    jp      z,ct_return_empty                   ;; [3] Return immediately when this pass removed all vertices
 
-    ld      hl,(geomCurrentPtr)                 ;; [5] Load the final cyclic polygon buffer.
-    ld      de,(geomNextPtr)                    ;; [6] Retrieve the old destination buffer.
-    ld      (geomCurrentPtr),de                 ;; [6] Use the completed pass result as next source.
-    ld      (geomNextPtr),hl                    ;; [5] Reuse the old source buffer for the next pass.
+    ; Swap buffers
+    ld      hl,(geomCurrentPtr)                 ;; [5] Load the final cyclic polygon buffer
+    ld      de,(geomNextPtr)                    ;; [6] Retrieve the old destination buffer
+    ld      (geomCurrentPtr),de                 ;; [6] Use the completed pass result as next source
+    ld      (geomNextPtr),hl                    ;; [5] Reuse the old source buffer for the next pass
 
-    ld      a,(geomStep)                        ;; [4] Load the completed edge index.
-    inc     a                                   ;; [1] Advance to the next clipping edge.
-    ld      (geomStep),a                        ;; [4] Record the next clipping edge.
-    cp      #4                                  ;; [2] Check whether left/right/top/bottom passes are complete.
-    jp      nz,ct_pass_loop                     ;; [3] Start the next rectangle-edge pass.
+    ld      a,(geomStep)                        ;; [4] A = Current edge check index
+    inc     a                                   ;; [1] Advance to the next clipping edge
+    ld      (geomStep),a                        ;; [4] Store next step
+    cp      #4                                  ;; [2] Check whether left/right/top/bottom passes are complete
+    jp      nz,ct_pass_loop                     ;; [3] Start the next rectangle-edge pass
 
     ;; Copy the final cyclic point list to the caller's output buffer.
-    ld      a,(geomNbInput)                     ;; [4] A = final vertex count for return.
-    add     a,a                                 ;; [1] Multiply by four bytes per vertex.
-    add     a,a                                 ;; [1] Multiply by four bytes per vertex.
+    ld      a,(geomNbInput)                     ;; [4] A = final vertex count for return
+    add     a,a                                 ;; [1] Multiply by four bytes per vertex
+    add     a,a                                 ;; [1] Multiply by four bytes per vertex
     ld      b,#0                                ;; [2] B = 0
-    ld      c,a                                 ;; [1] BC = Set the final copy byte count.
-    ld      hl,(geomCurrentPtr)                 ;; [5] HL = Latest cyclic polygon buffer.
-    ld      de,(geomOutputPtr)                  ;; [6] DE = Caller output polygon buffer.
+    ld      c,a                                 ;; [1] BC = Set the final copy byte count
+    ld      hl,(geomCurrentPtr)                 ;; [5] HL = Latest cyclic polygon buffer
+    ld      de,(geomOutputPtr)                  ;; [6] DE = Caller output polygon buffer
     ldir                                        ;; [] Copy final to Ouput 
     ld      a,(geomNbInput)                     ;; [4] A = final vertex count (C return value)
-    jr      ct_return                           ;; [2] Jump to exit.
+    jr      ct_return                           ;; [2] Jump to exit
 
 ct_return_empty:
-    xor     a                                   ;; [1] Return zero vertices if needed.
+    xor     a                                   ;; [1] Return zero vertices if needed
 ct_return:
-    ret                                         ;; [3] Continue the clipping subroutine's polygon transform.
+    ret                                         ;; [3] Continue the clipping subroutine's polygon transform
 
 ;; A = point index; returns HL = source point address.
 ct_getSrcPoint:
-    ld      l,a                                 ;; [1] Place source index in HL low byte.
-    ld      h,#0                                ;; [2] Clear HL high byte.
-    add     hl,hl                               ;; [3] Multiply the index by four bytes per point.
-    add     hl,hl                               ;; [3] Multiply the index by four bytes per point.
-    ld      de,(geomCurrentPtr)                 ;; [6] Load the active source-buffer base.
-    add     hl,de                               ;; [3] Resolve the source vertex address.
-    ret                                         ;; [3] Return the source vertex pointer.
+    ld      l,a                                 ;; [1] Place source index in HL low byte
+    ld      h,#0                                ;; [2] Clear HL high byte
+    add     hl,hl                               ;; [3] Multiply the index by four bytes per point
+    add     hl,hl                               ;; [3] Multiply the index by four bytes per point
+    ld      de,(geomCurrentPtr)                 ;; [6] Load the active source-buffer base
+    add     hl,de                               ;; [3] Resolve the source vertex address
+    ret                                         ;; [3] Return the source vertex pointer
 
-;; A = point index; returns HL = destination point address.
+;; A = point index (is < 8); returns HL = destination point address.
 ct_getDstPoint:
-    ld      l,a                                 ;; [1] Place destination index in HL low byte.
-    ld      h,#0                                ;; [2] Clear HL high byte.
-    add     hl,hl                               ;; [3] Multiply the index by four bytes per point.
-    add     hl,hl                               ;; [3] Multiply the index by four bytes per point.
-    ld      de,(geomNextPtr)                    ;; [6] Load the active destination-buffer base.
-    add     hl,de                               ;; [3] Resolve the destination vertex address.
-    ret                                         ;; [3] Return the destination vertex pointer.
+    add     a,a                                 ;; [1] A = A * 2
+    add     a,a                                 ;; [1] A = A * 2 = Point Index * 4
+    ld      l,a                                 ;; [1] L = A = Point index * 4
+    ld      h,#0                                ;; [2] Clear HL high byte
+    ld      de,(geomNextPtr)                    ;; [6] DE = active destination-buffer base
+    add     hl,de                               ;; [3] Resolve the destination vertex address
+    ret                                         ;; [3] Return the destination vertex pointer
 
-;; Returns A=1 when (ct_testX,ct_testY) is within the current inclusive edge.
+;; Returns A=1 when (geomX0,geomY0) is within the current inclusive edge.
 ct_isInside:
-    ld      a,(geomStep)                        ;; [4] Select the active clipping edge.
-    or      a                                   ;; [1] Clear carry before boundary comparison.
-    jr      z,ct_insideLeft                     ;; [2/3] Use the left half-plane rule.
-    cp      #1                                  ;; [2] Test whether this is the right-edge pass.
-    jr      z,ct_insideRight                    ;; [2/3] Use the right half-plane rule.
-    cp      #2                                  ;; [2] Test whether this is the top-edge pass.
-    jr      z,ct_insideTop                      ;; [2/3] Use the top half-plane rule.
+    ld      a,(geomStep)                        ;; [4] Select the active clipping edge
+    or      a                                   ;; [1] Clear carry before boundary comparison
+    jr      z,ct_insideLeft                     ;; [2/3] Use the left half-plane rule
+    dec     a                                   ;; [1] Test whether this is the right-edge pass
+    jr      z,ct_insideRight                    ;; [2/3] Use the right half-plane rule
+    dec     a                                   ;; [1] Test whether this is the top-edge pass
+    jr      z,ct_insideTop                      ;; [2/3] Use the top half-plane rule
 
-ct_insideBottom:
-    ld      hl,(ct_testY)                       ;; [5] Continue the clipping subroutine's polygon transform.
-    ld      de,(clip_yend)                      ;; [6] Continue the clipping subroutine's polygon transform.
-    or      a                                   ;; [1] Continue the clipping subroutine's polygon transform.
-    sbc     hl,de                               ;; [4] Continue the clipping subroutine's polygon transform.
-    jp      m,ct_insideYes                      ;; [3] Continue the clipping subroutine's polygon transform.
-    xor     a                                   ;; [1] Continue the clipping subroutine's polygon transform.
-    ret                                         ;; [3] Continue the clipping subroutine's polygon transform.
-
+; So it's inside bottom check
+    ld      hl,(geomY0)                       ;; [5] HL = Y value to test
+    ld      de,(clip_yend)                      ;; [6] Get Clip rectangle Y end
+    sbc     hl,de                               ;; [4] Compare hl and de (Carry flag is reset from caller)
+    jp      m,ct_insideYes                      ;; [3] If negative, hl<de and is inside
+    xor     a                                   ;; [1] A = 0
+    ret                                         ;; [3] return A = 0
 ct_insideLeft:
-    ld      hl,(ct_testX)                       ;; [5] Continue the clipping subroutine's polygon transform.
-    ld      de,(clip_xmin)                      ;; [6] Continue the clipping subroutine's polygon transform.
-    or      a                                   ;; [1] Continue the clipping subroutine's polygon transform.
-    sbc     hl,de                               ;; [4] Continue the clipping subroutine's polygon transform.
-    jp      p,ct_insideYes                      ;; [3] Continue the clipping subroutine's polygon transform.
-    xor     a                                   ;; [1] Continue the clipping subroutine's polygon transform.
-    ret                                         ;; [3] Continue the clipping subroutine's polygon transform.
-
+    ld      hl,(geomX0)                       ;; [5] HL = X value to test
+    ld      de,(clip_xmin)                      ;; [6] Get Clip rectangle X start
+    sbc     hl,de                               ;; [4] Compare hl and de (Carry flag is reset from caller)
+    jp      p,ct_insideYes                      ;; [3] If positive, hl>de and is inside
+    xor     a                                   ;; [1] A = 0
+    ret                                         ;; [3] return A = 0
 ct_insideRight:
-    ld      hl,(ct_testX)                       ;; [5] Continue the clipping subroutine's polygon transform.
-    ld      de,(clip_xend)                      ;; [6] Continue the clipping subroutine's polygon transform.
-    or      a                                   ;; [1] Continue the clipping subroutine's polygon transform.
-    sbc     hl,de                               ;; [4] Continue the clipping subroutine's polygon transform.
-    jp      m,ct_insideYes                      ;; [3] Continue the clipping subroutine's polygon transform.
-    xor     a                                   ;; [1] Continue the clipping subroutine's polygon transform.
-    ret                                         ;; [3] Continue the clipping subroutine's polygon transform.
-
+    ld      hl,(geomX0)                       ;; [5] HL = X value to test
+    ld      de,(clip_xend)                      ;; [6] Get Clip rectangle X end
+    sbc     hl,de                               ;; [4] Compare hl and de (Carry flag is reset from caller)
+    jp      m,ct_insideYes                      ;; [3] If negative, hl<de and is inside
+    xor     a                                   ;; [1] A = 0
+    ret                                         ;; [3] return A = 0
 ct_insideTop:
-    ld      hl,(ct_testY)                       ;; [5] Continue the clipping subroutine's polygon transform.
-    ld      de,(clip_ymin)                      ;; [6] Continue the clipping subroutine's polygon transform.
-    or      a                                   ;; [1] Continue the clipping subroutine's polygon transform.
-    sbc     hl,de                               ;; [4] Continue the clipping subroutine's polygon transform.
-    jp      p,ct_insideYes                      ;; [3] Continue the clipping subroutine's polygon transform.
-    xor     a                                   ;; [1] Continue the clipping subroutine's polygon transform.
-    ret                                         ;; [3] Continue the clipping subroutine's polygon transform.
-
+    ld      hl,(geomY0)                       ;; [5] HL = Y value to test
+    ld      de,(clip_ymin)                      ;; [6] Get Clip rectangle Y start
+    sbc     hl,de                               ;; [4] Compare hl and de (Carry flag is reset from caller)
+    jp      p,ct_insideYes                      ;; [3] If positive, hl>de and is inside
+    xor     a                                   ;; [1] A = 0
+    ret                                         ;; [3] return A = 0
 ct_insideYes:
-    ld      a,#1                                ;; [2] Continue the clipping subroutine's polygon transform.
-    ret                                         ;; [3] Continue the clipping subroutine's polygon transform.
+    ld      a,#1                                ;; [2] a = 1
+    ret                                         ;; [3] Return 1=1 (inside this edge)
 
 ct_setAppendCurrent:
-    ld      hl,(geomCurrentX)                   ;; [5] Prepare the current vertex X for append.
-    ld      (ct_appendX),hl                     ;; [5] Set the candidate append X.
-    ld      hl,(geomCurrentY)                   ;; [5] Prepare the current vertex Y for append.
-    ld      (ct_appendY),hl                     ;; [5] Set the candidate append Y.
-    ret                                         ;; [3] Return with the current point selected.
+    ld      hl,(geomCurrentX)                   ;; [5] Prepare the current vertex X for append
+    ld      (ct_appendX),hl                     ;; [5] Set the candidate append X
+    ld      hl,(geomCurrentY)                   ;; [5] Prepare the current vertex Y for append
+    ld      (ct_appendY),hl                     ;; [5] Set the candidate append Y
+    ret                                         ;; [3] Return with the current point selected
 
 ;; Append a point, suppressing consecutive duplicates.
 ct_appendPoint:
-    ld      a,(ct_dstCount)                     ;; [4] Read the old destination count.
-    or      a                                   ;; [1] Clear carry before coordinate comparison.
-    jr      z,ct_appendCapacity                 ;; [2/3] Reserve the first destination slot.
-    dec     a                                   ;; [1] Select the most recently appended point.
-    call    ct_getDstPoint                      ;; [5] Resolve the new destination slot.
-    ld      e,(hl)                              ;; [2] Read previous destination Y low byte.
-    inc     hl                                  ;; [2] Move to candidate Y high byte.
-    ld      d,(hl)                              ;; [2] Read previous destination Y high byte.
-    ld      (geomX1),de                         ;; [6] Store the previous destination X.
-    inc     hl                                  ;; [2] Move to candidate Y high byte.
-    ld      e,(hl)                              ;; [2] Read previous destination Y low byte.
-    inc     hl                                  ;; [2] Move to candidate Y high byte.
-    ld      d,(hl)                              ;; [2] Read previous destination Y high byte.
-    ld      (geomY1),de                         ;; [6] Store the previous destination Y.
-    ld      hl,(ct_appendX)                     ;; [5] Load the candidate point X.
-    ld      de,(geomX1)                         ;; [6] Load the previous destination X.
-    or      a                                   ;; [1] Clear carry before coordinate comparison.
-    sbc     hl,de                               ;; [4] Compare candidate and previous Y.
-    jr      nz,ct_appendCapacity                ;; [2/3] Append because the X coordinates differ.
-    ld      hl,(ct_appendY)                     ;; [5] Load the candidate point Y.
-    ld      de,(geomY1)                         ;; [6] Load the previous destination Y.
-    or      a                                   ;; [1] Clear carry before coordinate comparison.
-    sbc     hl,de                               ;; [4] Compare candidate and previous Y.
-    ret     z                                   ;; [2/4] Suppress the consecutive duplicate.
+    ld      a,(ct_dstCount)                     ;; [4] Read the old destination count
+    or      a                                   ;; [1] Clear carry before coordinate comparison
+    jr      z,ct_appendCapacity                 ;; [2/3] first point is always appended
+    dec     a                                   ;; [1] Select the most recently appended point
+    call    ct_getDstPoint                      ;; [5] Resolve the new destination slot
+    ld      e,(hl)                              ;; [2] Read previous destination X low byte
+    inc     hl                                  ;; [2] Move to candidate X high byte
+    ld      d,(hl)                              ;; [2] DE = previous destination X
+    ld      (geomX1),de                         ;; [6] Store the previous destination X
+    inc     hl                                  ;; [2] Move to candidate Y low byte
+    ld      e,(hl)                              ;; [2] Read previous destination Y low byte
+    inc     hl                                  ;; [2] Move to candidate Y high byte
+    ld      d,(hl)                              ;; [2] DE = previous destination Y
+    ld      (geomY1),de                         ;; [6] Store the previous destination Y
+    ld      hl,(ct_appendX)                     ;; [5] Load the candidate point X
+    ld      de,(geomX1)                         ;; [6] Load the previous destination X
+    or      a                                   ;; [1] Clear carry before coordinate comparison
+    sbc     hl,de                               ;; [4] Compare candidate and previous X
+    jr      nz,ct_appendCapacity                ;; [2/3] Append because the X coordinates differ
+    ld      hl,(ct_appendY)                     ;; [5] Load the candidate point Y
+    ld      de,(geomY1)                         ;; [6] Load the previous destination Y
+    or      a                                   ;; [1] Clear carry before coordinate comparison
+    sbc     hl,de                               ;; [4] Compare candidate and previous Y
+    ret     z                                   ;; [2/4] Suppress the consecutive duplicate. If not Append point
 
 ct_appendCapacity:
-    ld      a,(ct_dstCount)                     ;; [4] Continue the clipping subroutine's polygon transform.
-    cp      #8                                  ;; [2] Continue the clipping subroutine's polygon transform.
-    jr      nc,ct_appendOverflow                ;; [2/3] Continue the clipping subroutine's polygon transform.
-    call    ct_getDstPoint                      ;; [5] Continue the clipping subroutine's polygon transform.
-    ld      de,(ct_appendX)                     ;; [6] Continue the clipping subroutine's polygon transform.
-    ld      (hl),e                              ;; [2] Continue the clipping subroutine's polygon transform.
-    inc     hl                                  ;; [2] Continue the clipping subroutine's polygon transform.
-    ld      (hl),d                              ;; [2] Continue the clipping subroutine's polygon transform.
-    inc     hl                                  ;; [2] Continue the clipping subroutine's polygon transform.
-    ld      de,(ct_appendY)                     ;; [6] Continue the clipping subroutine's polygon transform.
-    ld      (hl),e                              ;; [2] Continue the clipping subroutine's polygon transform.
-    inc     hl                                  ;; [2] Continue the clipping subroutine's polygon transform.
-    ld      (hl),d                              ;; [2] Continue the clipping subroutine's polygon transform.
-    ld      a,(ct_dstCount)                     ;; [4] Continue the clipping subroutine's polygon transform.
-    inc     a                                   ;; [1] Continue the clipping subroutine's polygon transform.
-    ld      (ct_dstCount),a                     ;; [4] Continue the clipping subroutine's polygon transform.
-    ret                                         ;; [3] Continue the clipping subroutine's polygon transform.
-
-ct_appendOverflow:
-    ld      a,#1                                ;; [2] Continue the clipping subroutine's polygon transform.
-    ld      (ct_overflow),a                     ;; [4] Continue the clipping subroutine's polygon transform.
-    ret                                         ;; [3] Continue the clipping subroutine's polygon transform.
+    ld      a,(ct_dstCount)                     ;; [4] A = destination vertex count
+    call    ct_getDstPoint                      ;; [5] Resolve the new destination slot
+    ld      de,(ct_appendX)                     ;; [6] Retrieve candidate X
+    ld      (hl),e                              ;; [2] Insert LSB in slot
+    inc     hl                                  ;; [2] Move to MSB
+    ld      (hl),d                              ;; [2] Insert MSB in slot
+    inc     hl                                  ;; [2] Move to LSB Y
+    ld      de,(ct_appendY)                     ;; [6] Retrieve candidate Y
+    ld      (hl),e                              ;; [2] Insert LSB in slot
+    inc     hl                                  ;; [2] Move to MSB Y
+    ld      (hl),d                              ;; [2] Insert MSB in slot
+    ld      a,(ct_dstCount)                     ;; [4] A = destination vertex count
+    inc     a                                   ;; [1] A = A + 1
+    ld      (ct_dstCount),a                     ;; [4] Store increased count
+    ret                                         ;; [3] Return
 
 ct_removeClosingDuplicate:
-    ld      a,(ct_dstCount)                     ;; [4] Read the count containing the duplicate.
+    ld      a,(ct_dstCount)                     ;; [4] A = destination vertex count
     cp      #2                                  ;; [2] Test whether a closing comparison is possible.
-    ret     c                                   ;; [2/4] Keep the short list unchanged.
+    ret     c                                   ;; [2/4] Don't remove first points
 
-    ld      hl,(geomNextPtr)                    ;; [5] Point to the first destination vertex.
-    ld      e,(hl)                              ;; [2] Read final vertex Y low byte.
-    inc     hl                                  ;; [2] Move to final vertex Y high byte.
-    ld      d,(hl)                              ;; [2] Read final vertex Y high byte.
-    ld      (geomX0),de                         ;; [6] Store the first output X.
-    inc     hl                                  ;; [2] Move to final vertex Y high byte.
-    ld      e,(hl)                              ;; [2] Read final vertex Y low byte.
-    inc     hl                                  ;; [2] Move to final vertex Y high byte.
-    ld      d,(hl)                              ;; [2] Read final vertex Y high byte.
-    ld      (geomY0),de                         ;; [6] Store the first output Y.
+    ld      hl,(geomNextPtr)                    ;; [5] HL = first destination vertex
+    ld      e,(hl)                              ;; [2] Read final vertex X low byte
+    inc     hl                                  ;; [2] Move to final vertex X high byte
+    ld      d,(hl)                              ;; [2] Read final vertex X high byte
+    ld      (geomX0),de                         ;; [6] Store the first output X
+    inc     hl                                  ;; [2] Move to final vertex Y low byte
+    ld      e,(hl)                              ;; [2] Read final vertex Y low byte
+    inc     hl                                  ;; [2] Move to final vertex Y high byte
+    ld      d,(hl)                              ;; [2] Read final vertex Y high byte
+    ld      (geomY0),de                         ;; [6] Store the first output Y
 
-    ld      a,(ct_dstCount)                     ;; [4] Read the count containing the duplicate.
-    dec     a                                   ;; [1] Remove the cyclic duplicate closing vertex.
-    call    ct_getDstPoint                      ;; [5] Resolve the final destination vertex.
-    ld      e,(hl)                              ;; [2] Read final vertex Y low byte.
-    inc     hl                                  ;; [2] Move to final vertex Y high byte.
-    ld      d,(hl)                              ;; [2] Read final vertex Y high byte.
-    ld      (geomX1),de                         ;; [6] Store the final output X.
-    inc     hl                                  ;; [2] Move to final vertex Y high byte.
-    ld      e,(hl)                              ;; [2] Read final vertex Y low byte.
-    inc     hl                                  ;; [2] Move to final vertex Y high byte.
-    ld      d,(hl)                              ;; [2] Read final vertex Y high byte.
-    ld      (geomY1),de                         ;; [6] Store the final output Y.
-    ld      hl,(geomX0)                         ;; [5] Load first output X.
-    ld      de,(geomX1)                         ;; [6] Load final output X.
-    or      a                                   ;; [1] Clear carry for coordinate comparison.
-    sbc     hl,de                               ;; [4] Compare first and final Y.
-    ret     nz                                  ;; [2/4] Keep the final vertex if Y differs.
-    ld      hl,(geomY0)                         ;; [5] Load first output Y.
-    ld      de,(geomY1)                         ;; [6] Load final output Y.
-    or      a                                   ;; [1] Clear carry for coordinate comparison.
-    sbc     hl,de                               ;; [4] Compare first and final Y.
-    ret     nz                                  ;; [2/4] Keep the final vertex if Y differs.
-    ld      a,(ct_dstCount)                     ;; [4] Read the count containing the duplicate.
-    dec     a                                   ;; [1] Remove the cyclic duplicate closing vertex.
-    ld      (ct_dstCount),a                     ;; [4] Record the corrected result count.
-    ret                                         ;; [3] Finish closing-vertex cleanup.
+    ld      a,(ct_dstCount)                     ;; [4] Read the count containing the duplicate
+    dec     a                                   ;; [1] Remove the cyclic duplicate closing vertex
+    call    ct_getDstPoint                      ;; [5] HL = final destination vertex
+    ld      e,(hl)                              ;; [2] Read final vertex X low byte
+    inc     hl                                  ;; [2] Move to final vertex X high byte
+    ld      d,(hl)                              ;; [2] Read final vertex X high byte
+    ld      (geomX1),de                         ;; [6] Store the final output X
+    inc     hl                                  ;; [2] Move to final vertex Y low byte
+    ld      e,(hl)                              ;; [2] Read final vertex Y low byte
+    inc     hl                                  ;; [2] Move to final vertex Y high byte
+    ld      d,(hl)                              ;; [2] Read final vertex Y high byte
+    ld      (geomY1),de                         ;; [6] Store the final output Y
+    ld      hl,(geomX0)                         ;; [5] HL = first output X
+    ld      de,(geomX1)                         ;; [6] DE = final output X
+    or      a                                   ;; [1] Clear carry for coordinate comparison
+    sbc     hl,de                               ;; [4] Compare first and final X
+    ret     nz                                  ;; [2/4] Keep the final vertex if X differs
+    ld      hl,(geomY0)                         ;; [5] HL = first output Y
+    ld      de,(geomY1)                         ;; [6] DE = final output Y
+    or      a                                   ;; [1] Clear carry for coordinate comparison
+    sbc     hl,de                               ;; [4] Compare first and final Y
+    ret     nz                                  ;; [2/4] Keep the final vertex if Y differs
+    ld      a,(ct_dstCount)                     ;; [4] A = count containing the duplicate
+    dec     a                                   ;; [1] Remove the cyclic duplicate closing vertex
+    ld      (ct_dstCount),a                     ;; [4] Record the corrected result count
+    ret                                         ;; [3] Return
 
 ;; Compute the crossing point for the active half-plane.
 ;; Uses cpct_clipLine's shared exact rounded multiply/divide helper.
 ct_intersection:
-    ld      a,(geomStep)                        ;; [4] Select the active clipping edge.
-    or      a                                   ;; [1] Test the axis-selection flag.
-    jr      z,ct_intersectLeft                  ;; [2/3] Prepare left-boundary intersection inputs.
-    cp      #1                                  ;; [2] Test whether this is the right-edge branch.
-    jr      z,ct_intersectRight                 ;; [2/3] Prepare right-boundary intersection inputs.
-    cp      #2                                  ;; [2] Test whether this is the top-edge branch.
-    jr      z,ct_intersectTop                   ;; [2/3] Prepare top-boundary intersection inputs.
+    ld      a,(geomStep)                        ;; [4] Select the active clipping edge
+    or      a                                   ;; [1] Test the axis-selection flag
+    jr      z,ct_intersectLeft                  ;; [2/3] Prepare left-boundary intersection inputs
+    dec     a                                   ;; [2] Test whether this is the right-edge branch
+    jr      z,ct_intersectRight                 ;; [2/3] Prepare right-boundary intersection inputs
+    dec     a                                   ;; [2] Test whether this is the top-edge branch
+    jr      z,ct_intersectTop                   ;; [2/3] Prepare top-boundary intersection inputs
 
-ct_intersectBottom:
-    ld      hl,(geomPreviousY)                  ;; [5] Load the previous point on the Y axis.
-    ld      (ct_prevAxis),hl                    ;; [5] Store the previous Y-axis endpoint.
-    ld      hl,(geomCurrentY)                   ;; [5] Load the current point on the Y axis.
-    ld      (ct_currAxis),hl                    ;; [5] Store the current Y-axis endpoint.
-    ld      hl,(clip_yend)                      ;; [5] Load the bottom clipping boundary.
-    dec     hl                                  ;; [2] Convert the exclusive right/bottom limit to inclusive coordinates.
-    ld      (ct_boundary),hl                    ;; [5] Store the active bottom boundary.
-    ld      hl,(geomPreviousX)                  ;; [5] Load previous X as the perpendicular coordinate.
-    ld      (ct_prevOther),hl                   ;; [5] Store previous perpendicular coordinate.
-    ld      hl,(geomCurrentX)                   ;; [5] Load current X as the perpendicular coordinate.
-    ld      (ct_currOther),hl                   ;; [5] Store current perpendicular coordinate.
-    xor     a                                   ;; [1] Mark Y as the intersection axis.
-    ld      (ct_axisIsX),a                      ;; [4] Prepare one of the active clipping-edge intersection branches.
-    jr      ct_intersectionReady                ;; [3] Prepare one of the active clipping-edge intersection branches.
+; Use bottom
+    ld      hl,(geomPreviousY)                  ;; [5] Load the previous point on the Y axis
+    ld      (ct_prevAxis),hl                    ;; [5] Store the previous Y-axis endpoint
+    ld      hl,(geomCurrentY)                   ;; [5] Load the current point on the Y axis
+    ld      (ct_currAxis),hl                    ;; [5] Store the current Y-axis endpoint
+    ld      hl,(clip_yend)                      ;; [5] Load the bottom clipping boundary
+    dec     hl                                  ;; [2] Convert the exclusive right/bottom limit to inclusive coordinates
+    ld      (ct_boundary),hl                    ;; [5] Store the active bottom boundary
+    ld      hl,(geomPreviousX)                  ;; [5] Load previous X as the perpendicular coordinate
+    ld      (ct_prevOther),hl                   ;; [5] Store previous perpendicular coordinate
+    ld      hl,(geomCurrentX)                   ;; [5] Load current X as the perpendicular coordinate
+    ld      (ct_currOther),hl                   ;; [5] Store current perpendicular coordinate
+    xor     a                                   ;; [1] A = 0 = Y axis
+    ld      (ct_axisIsX),a                      ;; [4] Mark Y as the intersection axis
+    jr      ct_intersectionReady                ;; [3] Move to actual intersection
 
 ct_intersectLeft:
-    ld      hl,(geomPreviousX)                  ;; [5] Load previous X on the clipping axis.
-    ld      (ct_prevAxis),hl                    ;; [5] Store the previous X-axis endpoint.
-    ld      hl,(geomCurrentX)                   ;; [5] Load current X on the clipping axis.
-    ld      (ct_currAxis),hl                    ;; [5] Store the current X-axis endpoint.
-    ld      hl,(clip_xmin)                      ;; [5] Load the left clipping boundary.
-    ld      (ct_boundary),hl                    ;; [5] Store the active left boundary.
-    ld      hl,(geomPreviousY)                  ;; [5] Load previous Y as the perpendicular coordinate.
-    ld      (ct_prevOther),hl                   ;; [5] Store previous perpendicular coordinate.
-    ld      hl,(geomCurrentY)                   ;; [5] Load current Y as the perpendicular coordinate.
-    ld      (ct_currOther),hl                   ;; [5] Store current perpendicular coordinate.
-    ld      a,#1                                ;; [2] Mark X as the intersection axis.
-    ld      (ct_axisIsX),a                      ;; [4] Prepare one of the active clipping-edge intersection branches.
-    jr      ct_intersectionReady                ;; [3] Prepare one of the active clipping-edge intersection branches.
+    ld      hl,(geomPreviousX)                  ;; [5] Load previous X on the clipping axis
+    ld      (ct_prevAxis),hl                    ;; [5] Store the previous X-axis endpoint
+    ld      hl,(geomCurrentX)                   ;; [5] Load current X on the clipping axis
+    ld      (ct_currAxis),hl                    ;; [5] Store the current X-axis endpoint
+    ld      hl,(clip_xmin)                      ;; [5] Load the left clipping boundary
+    ld      (ct_boundary),hl                    ;; [5] Store the active left boundary
+    ld      hl,(geomPreviousY)                  ;; [5] Load previous Y as the perpendicular coordinate
+    ld      (ct_prevOther),hl                   ;; [5] Store previous perpendicular coordinate
+    ld      hl,(geomCurrentY)                   ;; [5] Load current Y as the perpendicular coordinate
+    ld      (ct_currOther),hl                   ;; [5] Store current perpendicular coordinate
+    ld      a,#1                                ;; [2] A = 1 = X axis
+    ld      (ct_axisIsX),a                      ;; [4] Mark X as the intersection axis
+    jr      ct_intersectionReady                ;; [3] Move to actual intersection
 
 ct_intersectRight:
-    ld      hl,(geomPreviousX)                  ;; [5] Load previous X on the clipping axis.
-    ld      (ct_prevAxis),hl                    ;; [5] Store the previous X-axis endpoint.
-    ld      hl,(geomCurrentX)                   ;; [5] Load current X on the clipping axis.
-    ld      (ct_currAxis),hl                    ;; [5] Store the current X-axis endpoint.
-    ld      hl,(clip_xend)                      ;; [5] Load the right clipping boundary.
-    dec     hl                                  ;; [2] Convert the right exclusive limit to inclusive coordinates.
-    ld      (ct_boundary),hl                    ;; [5] Store the active right boundary.
-    ld      hl,(geomPreviousY)                  ;; [5] Load previous Y as the perpendicular coordinate.
-    ld      (ct_prevOther),hl                   ;; [5] Store previous perpendicular coordinate.
-    ld      hl,(geomCurrentY)                   ;; [5] Load current Y as the perpendicular coordinate.
-    ld      (ct_currOther),hl                   ;; [5] Store current perpendicular coordinate.
-    ld      a,#1                                ;; [2] Mark X as the intersection axis.
-    ld      (ct_axisIsX),a                      ;; [4] Prepare one of the active clipping-edge intersection branches.
-    jr      ct_intersectionReady                ;; [3] Prepare one of the active clipping-edge intersection branches.
+    ld      hl,(geomPreviousX)                  ;; [5] Load previous X on the clipping axis
+    ld      (ct_prevAxis),hl                    ;; [5] Store the previous X-axis endpoint
+    ld      hl,(geomCurrentX)                   ;; [5] Load current X on the clipping axis
+    ld      (ct_currAxis),hl                    ;; [5] Store the current X-axis endpoint
+    ld      hl,(clip_xend)                      ;; [5] Load the right clipping boundary
+    dec     hl                                  ;; [2] Convert the right exclusive limit to inclusive coordinates
+    ld      (ct_boundary),hl                    ;; [5] Store the active right boundary
+    ld      hl,(geomPreviousY)                  ;; [5] Load previous Y as the perpendicular coordinate
+    ld      (ct_prevOther),hl                   ;; [5] Store previous perpendicular coordinate
+    ld      hl,(geomCurrentY)                   ;; [5] Load current Y as the perpendicular coordinate
+    ld      (ct_currOther),hl                   ;; [5] Store current perpendicular coordinate
+    ld      a,#1                                ;; [2] A = 1 = X axis
+    ld      (ct_axisIsX),a                      ;; [4] Mark X as the intersection axis
+    jr      ct_intersectionReady                ;; [3] Move to actual intersection
 
 ct_intersectTop:
-    ld      hl,(geomPreviousY)                  ;; [5] Load previous Y on the clipping axis.
-    ld      (ct_prevAxis),hl                    ;; [5] Store the previous Y-axis endpoint.
-    ld      hl,(geomCurrentY)                   ;; [5] Load current Y on the clipping axis.
-    ld      (ct_currAxis),hl                    ;; [5] Store the current Y-axis endpoint.
-    ld      hl,(clip_ymin)                      ;; [5] Load the top clipping boundary.
-    ld      (ct_boundary),hl                    ;; [5] Store the active top boundary.
-    ld      hl,(geomPreviousX)                  ;; [5] Load previous X as the perpendicular coordinate.
-    ld      (ct_prevOther),hl                   ;; [5] Store previous perpendicular coordinate.
-    ld      hl,(geomCurrentX)                   ;; [5] Load current X as the perpendicular coordinate.
-    ld      (ct_currOther),hl                   ;; [5] Store current perpendicular coordinate.
-    xor     a                                   ;; [1] Mark Y as the intersection axis.
-    ld      (ct_axisIsX),a                      ;; [4] Prepare one of the active clipping-edge intersection branches.
+    ld      hl,(geomPreviousY)                  ;; [5] Load previous Y on the clipping axis
+    ld      (ct_prevAxis),hl                    ;; [5] Store the previous Y-axis endpoint
+    ld      hl,(geomCurrentY)                   ;; [5] Load current Y on the clipping axis
+    ld      (ct_currAxis),hl                    ;; [5] Store the current Y-axis endpoint
+    ld      hl,(clip_ymin)                      ;; [5] Load the top clipping boundary
+    ld      (ct_boundary),hl                    ;; [5] Store the active top boundary
+    ld      hl,(geomPreviousX)                  ;; [5] Load previous X as the perpendicular coordinate
+    ld      (ct_prevOther),hl                   ;; [5] Store previous perpendicular coordinate
+    ld      hl,(geomCurrentX)                   ;; [5] Load current X as the perpendicular coordinate
+    ld      (ct_currOther),hl                   ;; [5] Store current perpendicular coordinate
+    xor     a                                   ;; [1] A = 0 = Y axis
+    ld      (ct_axisIsX),a                      ;; [4] Mark Y as the intersection axis
 
 ct_intersectionReady:
-    ld      hl,(ct_currAxis)                    ;; [5] Prepare one of the active clipping-edge intersection branches.
-    ld      de,(ct_prevAxis)                    ;; [6] Prepare one of the active clipping-edge intersection branches.
-    or      a                                   ;; [1] Prepare one of the active clipping-edge intersection branches.
-    sbc     hl,de                               ;; [4] Prepare one of the active clipping-edge intersection branches.
-    call    ct_absHL                            ;; [5] Prepare one of the active clipping-edge intersection branches.
-    ld      (ct_tD),hl                          ;; [5] Prepare one of the active clipping-edge intersection branches.
+    ld      hl,(ct_currAxis)                    ;; [5] HL = Current axis point
+    ld      de,(ct_prevAxis)                    ;; [6] DE = Previous axis point
+    or      a                                   ;; [1] Clear carry
+    sbc     hl,de                               ;; [4] Distance between points (can be negative)
+    call    ct_absHL                            ;; [5] Get ABS(HL)
+    ld      (ct_tD),hl                          ;; [5] Store distance 
 
-    ld      hl,(ct_boundary)                    ;; [5] Prepare one of the active clipping-edge intersection branches.
-    ld      de,(ct_prevAxis)                    ;; [6] Prepare one of the active clipping-edge intersection branches.
-    or      a                                   ;; [1] Prepare one of the active clipping-edge intersection branches.
-    sbc     hl,de                               ;; [4] Prepare one of the active clipping-edge intersection branches.
-    call    ct_absHL                            ;; [5] Prepare one of the active clipping-edge intersection branches.
-    ld      (ct_tE),hl                          ;; [5] Prepare one of the active clipping-edge intersection branches.
+    ld      hl,(ct_boundary)                    ;; [5] HL = clipping boundary (DE still previous axis end point)
+    or      a                                   ;; [1] Clear carry
+    sbc     hl,de                               ;; [4] Distance between points (can be negative)
+    call    ct_absHL                            ;; [5] Get ABS(HL)
+    ld      (ct_tE),hl                          ;; [5] Store distance 
 
-    ld      hl,(ct_currOther)                   ;; [5] Prepare one of the active clipping-edge intersection branches.
-    ld      de,(ct_prevOther)                   ;; [6] Prepare one of the active clipping-edge intersection branches.
-    or      a                                   ;; [1] Prepare one of the active clipping-edge intersection branches.
-    sbc     hl,de                               ;; [4] Prepare one of the active clipping-edge intersection branches.
-    ld      de,(ct_tE)                          ;; [6] Prepare one of the active clipping-edge intersection branches.
-    ld      bc,(ct_tD)                          ;; [6] Prepare one of the active clipping-edge intersection branches.
-    call    cpct_clipLine_intersect             ;; [5] Prepare one of the active clipping-edge intersection branches.
-    ld      de,(ct_prevOther)                   ;; [6] Prepare one of the active clipping-edge intersection branches.
-    add     hl,de                               ;; [3] Prepare one of the active clipping-edge intersection branches.
-    ld      (ct_intersectionOther),hl           ;; [5] Prepare one of the active clipping-edge intersection branches.
+    ; Prepare call
+    ld      hl,(ct_currOther)                   ;; [5] HL = Current perpendicular coord
+    ld      de,(ct_prevOther)                   ;; [6] DE = Previous perpendicular coord
+    or      a                                   ;; [1] Clear carry
+    sbc     hl,de                               ;; [4] HL = Distance between points (can be negative)
+    ld      de,(ct_tE)                          ;; [6] DE = Abs distance between boundary and previous Axis
+    ld      bc,(ct_tD)                          ;; [6] BC = Abs distance between current and previous Axis
+    call    cpct_clipLine_intersect             ;; [5] Launch clip Line helper
+    ld      de,(ct_prevOther)                   ;; [6] DE = Previous perpendicular coord
+    add     hl,de                               ;; [3] HL = Intersection coord
 
-    ld      a,(ct_axisIsX)                      ;; [4] Prepare one of the active clipping-edge intersection branches.
-    or      a                                   ;; [1] Prepare one of the active clipping-edge intersection branches.
-    jr      z,ct_intersectionOnY                ;; [2/3] Prepare one of the active clipping-edge intersection branches.
-    ld      hl,(ct_boundary)                    ;; [5] Prepare one of the active clipping-edge intersection branches.
-    ld      (ct_appendX),hl                     ;; [5] Prepare one of the active clipping-edge intersection branches.
-    ld      hl,(ct_intersectionOther)           ;; [5] Prepare one of the active clipping-edge intersection branches.
-    ld      (ct_appendY),hl                     ;; [5] Prepare one of the active clipping-edge intersection branches.
-    ret                                         ;; [3] Prepare one of the active clipping-edge intersection branches.
+    ld      a,(ct_axisIsX)                      ;; [4] A = Current axis
+    or      a                                   ;; [1] Check if X axis or Y
+    jr      z,ct_intersectionOnY                ;; [2/3] If Y (A=0), go store intersection in X
+    ld      (ct_appendY),hl                     ;; [5] Store in Y the intersection computation for append
+    ld      hl,(ct_boundary)                    ;; [5] X coord is boundary
+    ld      (ct_appendX),hl                     ;; [5] Store in X for append
+    ret                                         ;; [3] Return
 
 ct_intersectionOnY:
-    ld      hl,(ct_intersectionOther)           ;; [5] Prepare one of the active clipping-edge intersection branches.
-    ld      (ct_appendX),hl                     ;; [5] Prepare one of the active clipping-edge intersection branches.
-    ld      hl,(ct_boundary)                    ;; [5] Prepare one of the active clipping-edge intersection branches.
-    ld      (ct_appendY),hl                     ;; [5] Prepare one of the active clipping-edge intersection branches.
-    ret                                         ;; [3] Prepare one of the active clipping-edge intersection branches.
+    ld      (ct_appendX),hl                     ;; [5] Store in X the intersection computation for append
+    ld      hl,(ct_boundary)                    ;; [5] Y coord is boundary
+    ld      (ct_appendY),hl                     ;; [5] Store in Y for append
+    ret                                         ;; [3] Return
 
-;; HL = signed value; returns its unsigned magnitude in HL.
+;; HL = signed value; returns its unsigned value in HL.
 ct_absHL:
-    bit     7,h                                 ;; [2] Test whether the axis distance is negative.
-    ret     z                                   ;; [2/4] Keep the positive magnitude.
-    xor     a                                   ;; [1] Prepare signed-distance negation.
-    sub     l                                   ;; [1] Negate the low byte.
-    ld      l,a                                 ;; [1] Store the negated low byte.
-    sbc     a,a                                 ;; [1] Propagate the sign into A.
-    sub     h                                   ;; [1] Negate the high byte.
-    ld      h,a                                 ;; [1] Store the unsigned magnitude high byte.
-    ret                                         ;; [3] Return the absolute axis distance.
+    bit     7,h                                 ;; [2] Test if h is negative or not (bit 7 is set)
+    ret     z                                   ;; [2/4] If positif, hl is already good
+    xor     a                                   ;; [1] A = 0, Prepare signed-distance negation
+    sub     l                                   ;; [1] Negate the low byte
+    ld      l,a                                 ;; [1] Store the negated low byte
+    sbc     a,a                                 ;; [1] Propagate the sign into A
+    sub     h                                   ;; [1] Negate the high byte
+    ld      h,a                                 ;; [1] Store the unsigned magnitude high byte
+    ret                                         ;; [3] Return ABS(HL)
 
 .area _DATA
 ct_dstCount:          .ds 1  ;; (1) Number of points in the destination list
 ct_prevInside:        .ds 1  ;; (1) Inside status of the previous point
 ct_currInside:        .ds 1  ;; (1) Inside status of the current point
-ct_overflow:          .ds 1  ;; (1) Internal overflow status
-ct_testX:             .ds 2  ;; (2) X coordinate used for a test
-ct_testY:             .ds 2  ;; (2) Y coordinate used for a test
 ct_appendX:           .ds 2  ;; (2) X coordinate of a point to append
 ct_appendY:           .ds 2  ;; (2) Y coordinate of a point to append
 ct_prevAxis:          .ds 2  ;; Previous coordinate on the clipping axis
@@ -580,7 +555,6 @@ ct_prevOther:         .ds 2  ;; Previous coordinate on the other axis
 ct_currOther:         .ds 2  ;; Current coordinate on the other axis
 ct_tD:                .ds 2  ;; Internal distance value
 ct_tE:                .ds 2  ;; Internal distance value
-ct_axisIsX:           .ds 1  ;; Axis selection status
-ct_intersectionOther: .ds 2  ;; Intersection coordinate on the other axis
-ct_bufferA:           .ds 32 ;; Point storage buffer - Used as source and destination alternatively
-ct_bufferB:           .ds 32 ;; Point storage buffer - Used as source and destination alternatively
+ct_axisIsX:           .ds 1  ;; Axis selection flag (X or Y)
+ct_bufferA:           .ds 32 ;; Point storage buffer for 8 points - Used as source and destination alternatively
+ct_bufferB:           .ds 32 ;; Point storage buffer for 8 points - Used as source and destination alternatively
