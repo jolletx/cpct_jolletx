@@ -60,15 +60,15 @@
 ;;    AF, BC, DE, HL
 ;;
 ;; Required memory:
-;;    XXX Bytes
-;;    Uses also cpct_drawLinexxx (+variable) and cpct_geomCommonVariables (+52)
+;;    83 Bytes
+;;    Uses also cpct_drawLinexxx (+variables) and cpct_geomCommonVariables (+52)
 ;;
 ;; (start code)
-;;    Case / Coordinates                       | Pixels | microSecs (us) | CPU Cycles
-;;   ---------------------------------------------------------------------------------
-;;    Box x0=0 x1=100 y0=0 y1=4                | 505    | ~1321          | ~
-;;    Box x0=0 x1=319 y0=0 y1=199              | 101    | ~94375         | ~
-;;   ---------------------------------------------------------------------------------
+;;    NOP count includes each [5] CALL instruction; excludes the line subroutine itself.
+;;    Case                                     | microSecs (us) 
+;;   --------------------------------------------------------------------------------------
+;;    N vertices polygon                       | ~(106xN + 27) NOPs + N calls to CallLineMethod
+;;   --------------------------------------------------------------------------------------
 ;; (end code)
 ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
 
@@ -104,7 +104,7 @@ nextPointBase:
     ld      hl,(geomInputPtr)                   ;; [5] Use First point when current point = last
 
 nextPointStore:
-    push    hl                                  ;; [5] Preserve Next point adress
+    push    hl                                  ;; [4] Preserve Next point adress
     ld      e,(hl)                              ;; [2] Retrieve X value
     inc     hl                                  ;; [2] |
     ld      d,(hl)                              ;; [2] DE = X1
@@ -123,7 +123,7 @@ nextPointStore:
     CallLineMethod                              ;; [5] Use marco to call correct line API
 
 ; Increase step and stop if needed
-    pop     hl                                  ;; [5] Retrieve Next point adress
+    pop     hl                                  ;; [3] Retrieve Next point adress
     ld      a,(geomStep)                        ;; [4] A = Iteration
     dec     a                                   ;; [1] A = A - 1
     jr      z,polygon_exit                      ;; [2/3] Stops if finished
