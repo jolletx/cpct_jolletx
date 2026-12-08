@@ -47,6 +47,6 @@ screenNbOctet =    79                 ;; Number of octets in a screen line (defa
 ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
 
 ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
-;; ScnFill stack size
+;; ScanFill stack size
 SF_STACK_SIZE = 30                    ;; Max number of elements in points stack
 ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;

@@ -17,7 +17,16 @@
 ;;  along with this program.  If not, see <http://www.gnu.org/licenses/>.
 ;;-------------------------------------------------------------------------------
 
+
 ;; Define common variables used inside scanFill methods shared between M0 and M1
+;;
+;; Do not move around variables, some mono byte variable have specific 2 bytes access
+;; ScreenOffset + SubPixel for example
+;;
+;;  Size:
+;;      100 bytes (including 90 bytes as a stack based on SF_STACK_SIZE)
+;;-------------------------------------------------------------------------------
+
 .module         cpct_geometry
 
 .include "cpct_geomConstants.h.s"
