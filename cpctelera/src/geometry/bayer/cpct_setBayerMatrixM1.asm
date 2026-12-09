@@ -67,15 +67,12 @@
 ;;   ---------------------------------------------------------------------------------
 ;; (end code)
 ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
-.globl      bayer_pen1
-.globl      bayer_pen2
-.globl      bayer_intensity
-.globl      bayer_intensityPtr
-.globl      bayer_lutM1
-.globl      bayer_lutM1_end
-.globl      bayer_matrix4x4_end
-.globl      bayer_fullColorBytes
-.globl      geomStartScreen
+
+; Common geometry API variables
+.globl      geomStartScreen                     ; VMem start screen to use
+
+; Common bayer variables access
+.globl      bayer_intensityPtr                  ; Pointer to octets values of 4 lines based on intensity, pen1 and pen2
 
 .macro  addPen2toPixel  MASK,CPLMASK,?lbl
     dec     hl                          ;; [2] Move to previous bayer matrix value

@@ -41,26 +41,27 @@
 ;;    (2B BC)     ymin - Top bound = C (inclusive) ymax - Bottom bound = B  (inclusive)
 ;;
 ;; Details:
-;;    Draw a box using a Bayer dithering set by <cpct_setBayerMatrixM1>.
-;;    cpct_setBayerMatrixM1 must be called before to set requested vmem start / intensity / pens
+;;    Draw a box using a Bayer dithering set by <cpct_setBayerMatrixM1>
+;;    that must be called before to set requested vmem start / intensity / pens
 ;;    Uses self-modifying code: not suitable for ROMs or reentrant use.
 ;; 
 ;; Destroyed Register values:
 ;;    AF, BC, DE, HL
 ;;
 ;; Required memory:
-;;    Uses cpct_bayerPrepareBoxLine_asm and cpct_drawBayerLineFastBox_asm
-;;    from cpct_bayerHelpers.s
+;;    Code size : 115
+;;    Uses cpct_bayerPrepareBoxLine_asm / cpct_drawBayerLineFastBox_asm from cpct_bayerHelpers.s
+;;    and cpct_getScreenPtr_asm
 ;;    (+36 bytes for cpct_subPixelHorizontalMask_M1)
-;;    (+94 bytes for bayer internal data)
+;;    (+4 bytes for cpct_bayerVariables)
 ;;
-;; Time Measures: (does not include 35 us call to cpct_getScreenPtr_asm)
+;; Time Measures: (does not include call to cpct_getScreenPtr_asm and cpct_bayerPrepareBoxLine_asm = 39 NOPS max)
 ;; (start code)
-;;    Case / Coordinates                       | Pixels | microSecs (us) | CPU Cycles
-;;   ---------------------------------------------------------------------------------
-;;    Box x0=0 x1=100 y0=0 y1=4                | 505    | ~1321          | ~
-;;    Box x0=0 x1=319 y0=0 y1=199              | 101    | ~94375         | ~
-;;   ---------------------------------------------------------------------------------
+;;    Case / Coordinates                       | Pixels   | NOP (us) 
+;;   --------------------------------------------------------------------
+;;    Box x0=0 x1=100 y0=0 y1=4                | 505      | ~274 + 5 calls to cpct_drawBayerLineFastBox_asm (251 NOPs for 101 pixels)
+;;    Box x0=0 x1=319 y0=0 y1=199              | 64000    | ~8536 + 200 calls to cpct_drawBayerLineFastBox_asm (467 NOPs for 320 pixels)
+;;   --------------------------------------------------------------------
 ;; (end code)
 ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
 

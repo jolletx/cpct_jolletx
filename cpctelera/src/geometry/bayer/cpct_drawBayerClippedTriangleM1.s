@@ -42,15 +42,11 @@
 ;;    AF, BC, DE, HL
 ;;
 ;; Required memory:
+;;    17 Bytes for code and 28 bytes for data (buffer of output polygon)
 ;;
+;; Timings :
+;;    24 NOPs overhead on top of calls to cpct_clipTriangle_asm and cpct_drawBayerPolygonM1_asm
 ;;
-;; Time Measures: (does not include 35 us call to cpct_getScreenPtr_asm)
-;; (start code)
-;;    Case / Coordinates                       | Pixels | microSecs (us) | CPU Cycles
-;;   ---------------------------------------------------------------------------------
-;;    Box x0=0 x1=319 y0=0 y1=199              | 101    | ~94375         | ~
-;;   ---------------------------------------------------------------------------------
-;; (end code)
 ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
 
 
