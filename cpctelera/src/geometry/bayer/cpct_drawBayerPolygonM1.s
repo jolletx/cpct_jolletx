@@ -56,8 +56,10 @@
 ;;    (2B DE)     nbPoints - Only E (low byte) is used
 ;;
 ;; Warning:
-;;    The polygon is drawn from lowest to highest Y vertex by following edges on each side.
+;;    The area defined by the polygon is drawn from lowest to highest Y vertex 
+;;    by following edges on each side.
 ;;    So geometry need to be convex while drawing an horizontal scanline.
+;;    The algorithm inactivate vertex that does not follow this rule.
 ;;
 ;; Details:
 ;;   1. Reject polygons with less than three vertices.
@@ -76,7 +78,7 @@
 ;;      end by the next non-horizontal polygon edge.
 ;;   10. Copy the forward-edge X coordinate into spanX0 and the backward-edge X
 ;;       coordinate into spanX1.
-;;   11. Draw the current horizontal span, including the Bayer row correction.
+;;   11. Draw the current horizontal span using Bayer Matrix.
 ;;   12. If geomCurrentY is geomBottomY, terminate without advancing further.
 ;;   13. Advance every active edge from the current row to the next row.
 ;;   14. Increment geomCurrentY and repeat from step 9.
@@ -87,7 +89,7 @@
 ;;    AF, BC, DE, HL
 ;;
 ;; Required memory:
-;;    958 bytes code + 43 bytes data (+ cpct_geomCommonVariables + cpct_bayerVariables + cct_bayerHelpers)
+;;    908 bytes code + 39 bytes data (+ cpct_geomCommonVariables + cpct_bayerVariables + cct_bayerHelpers)
 ;;
 ;; Time Measures: (does not include 35 us call to cpct_getScreenPtr_asm)
 ;; (start code)
@@ -134,29 +136,30 @@ cpct_drawBayerPolygonM1_asm::
     call    setupForwardChain                   ;; [5] Build the forward contour edge
     call    setupBackwardChain                  ;; [5] Build the reverse contour edge
 
-    ld      hl,#edgeForward                     ;; [3] Select the forward edge state
-    ld      a,(forwardActive)                   ;; [4] Check whether a forward edge exists
-    or      a                                   ;; [1] Set flags from the active-state byte
+    ld      hl,#edgeForward                     ;; [3] HL =  forward edge state
+    ld      a,(forwardActive)                   ;; [4] A = forward edge exists
+    or      a                                   ;; [1] Check if 0
     call    nz,polygonAdvanceEdge               ;; [3/5] Advance the forward edge to the next row
-    ld      hl,#edgeBackward                    ;; [3] Select the backward edge state
-    ld      a,(backwardActive)                  ;; [4] Check whether a backward edge exists
-    or      a                                   ;; [1] Set flags from the active-state byte
+    ld      hl,#edgeBackward                    ;; [3] HL = backward edge state
+    ld      a,(backwardActive)                  ;; [4] A =  backward edge exists
+    or      a                                   ;; [1] Check if 0
     call    nz,polygonAdvanceEdge               ;; [3/5] Advance the backward edge to the next row
 
-    ld      a,(geomTopY)                        ;; [4] Start below the already-drawn top row
+    ld      a,(geomTopY)                        ;; [4] A = First Y value from TOP
     inc     a                                   ;; [1] Increment to the next scanline
-    ld      (geomCurrentY),a                    ;; [4] Store the first lower row
+    ld      (geomCurrentY),a                    ;; [4] Store the first lower row in current algorithm
     call    cpct_incScreenLine_asm              ;; [5] Advance the shared Bayer screen row
 
+;; The row loop
 row_loop:
-    call    updateForwardChain                  ;; [5] Switch forward chain at a reached vertex
-    call    updateBackwardChain                 ;; [5] Switch backward chain at a reached vertex
+    call    updateForwardChain                  ;; [5] Switch forward chain at a reached vertex if needed
+    call    updateBackwardChain                 ;; [5] Switch backward chain at a reached vertex if needed
 
-    ld      hl,(edgeForward)                    ;; [5] Read the forward edge X coordinate
+    ld      hl,(edgeForward)                    ;; [5] Read the forward edge X coordinate adress
     ld      (spanX0),hl                         ;; [5] Use it as the left span endpoint
-    ld      hl,(edgeBackward)                   ;; [5] Read the backward edge X coordinate
+    ld      hl,(edgeBackward)                   ;; [5] Read the backward edge X coordinate adress
     ld      (spanX1),hl                         ;; [5] Use it as the right span endpoint
-    call    drawSpan                            ;; [5] Fill the horizontal row span
+    call    drawSpan                            ;; [5] draw the bayer 4x4 horizontal row span
 
     ld      a,(geomCurrentY)                    ;; [4] Load the row just drawn
     ld      b,a                                 ;; [1] Keep current Y for comparison
@@ -165,60 +168,58 @@ row_loop:
     jp      z,polygon_exit                      ;; [3] Stop after drawing the bottom row
 
     ld      hl,#edgeForward                     ;; [3] Select the forward edge state
-    ld      a,(forwardActive)                   ;; [4] Check whether it is active
-    or      a                                   ;; [1] Set flags from the active-state byte
-    call    nz,polygonAdvanceEdge               ;; [3/5] Advance the active forward edge
+    ld      a,(forwardActive)                   ;; [4] A = Forward active state
+    or      a                                   ;; [1] Check if 0
+    call    nz,polygonAdvanceEdge               ;; [3/5] Advance the active forward edge if still active
     ld      hl,#edgeBackward                    ;; [3] Select the backward edge state
-    ld      a,(backwardActive)                  ;; [4] Check whether it is active
-    or      a                                   ;; [1] Set flags from the active-state byte
-    call    nz,polygonAdvanceEdge               ;; [3/5] Advance the active backward edge
+    ld      a,(backwardActive)                  ;; [4] A = Backward active state
+    or      a                                   ;; [1] Check if 0
+    call    nz,polygonAdvanceEdge               ;; [3/5] Advance the active backward edge if still active
 
     ld      a,(geomCurrentY)                    ;; [4] Load the row whose next line follows
     inc     a                                   ;; [1] Move to the next scanline
     ld      (geomCurrentY),a                    ;; [4] Store the next current Y
-    call    cpct_incScreenLine_asm              ;; [5] Advance the shared Bayer screen row
+    call    cpct_incScreenLine_asm              ;; [5] Increment screen row
     jp      row_loop                            ;; [3] Process the next polygon row
 
 polygon_exit:
-    pop    iy                                   ;; [5] Restore caller's IY
-    pop    ix                                   ;; [5] Restore caller's IX
-    ret                                         ;; [3] Return from the polygon renderer
+    pop    iy                                   ;; [5] Restore IY
+    pop    ix                                   ;; [5] Restore IX
+    ret                                         ;; [3] Exit
 
 ;; Find the top and bottom rows and the horizontal extent of the top row. HL = Adress of point list
 findVerticalBounds:
     ;; Initialize both bounds and the top-row span from vertex zero.
-    ; ld      hl,(geomInputPtr)                   ;; [5] Point to the first vertex
-    ld      e,(hl)                              ;; [2] Load first vertex X low byte
+    ld      e,(hl)                              ;; [2] E = LSB X 
     inc     hl                                  ;; [2] Advance to X high byte
-    ld      d,(hl)                              ;; [2] Load first vertex X high byte
+    ld      d,(hl)                              ;; [2] DE = X 
     ld      (topMinX),de                        ;; [6] Initialize top-row minimum X
     ld      (topMaxX),de                        ;; [6] Initialize top-row maximum X
     inc     hl                                  ;; [2] Advance to first vertex Y
-    ld      a,(hl)                              ;; [2] Load first vertex Y
+    ld      a,(hl)                              ;; [2] A = Y
     ld      (geomTopY),a                        ;; [4] Initialize the top bound
     ld      (geomBottomY),a                     ;; [4] Initialize the bottom bound
-    xor     a                                   ;; [1] Select vertex index zero
+    xor     a                                   ;; [1] A = 0
     ld      (topIndex),a                        ;; [4] Initialize the top vertex index
     ld      a,#1                                ;; [2] Begin scanning at vertex one
     ld      (geomIndex),a                       ;; [4] Store the first remaining index
 
 find_bounds_loop:
-    ;; Stop once every vertex has been inspected.
-    ld      a,(geomIndex)                       ;; [4] Load current vertex index
+    ;; Stop once every vertex has been inspected. A = GeomIndex
     ld      b,a                                 ;; [1] Preserve it for getPoint
     ld      a,(geomNbInput)                     ;; [4] Load the vertex count
     cp      b                                   ;; [1] Compare count with current index
     ret     z                                   ;; [2/4] Finish when all vertices are inspected
 
-    ld      a,b                                 ;; [1] Select the indexed vertex
-    call    getPoint                            ;; [5] Resolve vertex address in HL
+    ld      a,b                                 ;; [1] A = vertex index
+    call    getPoint                            ;; [5] HL = vertex address
     ;; Extract this vertex's signed X and Y coordinates.
-    ld      e,(hl)                              ;; [2] Load vertex X low byte
-    inc     hl                                  ;; [2] Advance to X high byte
-    ld      d,(hl)                              ;; [2] Load vertex X high byte
+    ld      e,(hl)                              ;; [2] E = LSB X
+    inc     hl                                  ;; [2] Advance to X MSB
+    ld      d,(hl)                              ;; [2] DE = X
     ld      (geomCurrentX),de                   ;; [6] Preserve this vertex X
-    inc     hl                                  ;; [2] Advance to Y low byte
-    ld      a,(hl)                              ;; [2] Load vertex Y
+    inc     hl                                  ;; [2] Advance to Y LSB
+    ld      a,(hl)                              ;; [2] A = Y
     ld      (scanY),a                           ;; [4] Preserve Y for bottom check
 
     ld      b,a                                 ;; [1] Keep current Y in B
@@ -229,35 +230,30 @@ find_bounds_loop:
     ;; A matching Y extends the horizontal top-row interval.
     jr      z,find_bounds_not_new_top           ;; [2/3] Current Y equals the top
     ;; This vertex is above every previous vertex, so replace all top values.
-    ld      a,b                                 ;; [1] Select the new top Y
-    ld      (geomTopY),a                        ;; [4] Lower the top bound
-    ld      a,(geomIndex)                       ;; [4] Load the new top vertex index
-    ld      (topIndex),a                        ;; [4] Preserve the top vertex
-    ld      hl,(geomCurrentX)                   ;; [5] Load this vertex X
+    ld      a,b                                 ;; [1] A = new top Y
+    ld      (geomTopY),a                        ;; [4] Store it
+    ld      a,(geomIndex)                       ;; [4] A = new top vertex index
+    ld      (topIndex),a                        ;; [4] Store it
+    ld      hl,(geomCurrentX)                   ;; [5] HL = new X
     ld      (topMinX),hl                        ;; [5] Reset top-row minimum X
     ld      (topMaxX),hl                        ;; [5] Reset top-row maximum X
     jr      find_bounds_check_bottom            ;; [3] Continue with bottom-Y check
 
 find_bounds_not_new_top:
-    jr      nz,find_bounds_check_bottom         ;; [2/3] Skip equal-top handling if Y differs
-
     ;; Compare the current X against the top-row minimum.
-    ld      hl,(topMinX)                        ;; [5] Load top-row minimum X
+    ld      hl,(topMinX)                        ;; [5] HL = current top-row minimum X
     ld      de,(geomCurrentX)                   ;; [6] Load current X
     call    cpct_compareSigned16_asm            ;; [5] Compare the signed X values
     jr      c,find_bounds_check_top_max         ;; [2/3] Current X is not lower
     jr      z,find_bounds_check_top_max         ;; [2/3] Current X equals the minimum
-    ld      hl,(geomCurrentX)                   ;; [5] Load the lower X
-    ld      (topMinX),hl                        ;; [5] Replace top-row minimum X
+    ld      (topMinX),de                        ;; [6] Replace top-row minimum X
 
 find_bounds_check_top_max:
     ;; Compare the current X against the top-row maximum.
-    ld      hl,(topMaxX)                        ;; [5] Load top-row maximum X
-    ld      de,(geomCurrentX)                   ;; [6] Load current X
+    ld      hl,(topMaxX)                        ;; [5] HL = top-row maximum X - DE = current X
     call    cpct_compareSigned16_asm            ;; [5] Compare the signed X values
     jr      nc,find_bounds_check_bottom         ;; [2/3] Current X is not higher
-    ld      hl,(geomCurrentX)                   ;; [5] Load the higher X
-    ld      (topMaxX),hl                        ;; [5] Replace top-row maximum X
+    ld      (topMaxX),de                        ;; [6] Replace top-row maximum X
 
 find_bounds_check_bottom:
     ;; Update the bottom Y only when this vertex is lower.
@@ -281,8 +277,7 @@ setupForwardChain:
     ;; Start from the top vertex and seek clockwise to a non-horizontal edge
     ld      a,(topIndex)                        ;; [4] Load the top vertex index
     ld      (forwardVertex),a                   ;; [4] Initialize forward chain position
-setup_forward_seek:
-    ld      a,(forwardVertex)                   ;; [4] Load forward chain position
+setup_forward_seek:                   ; A = forwardVertex even when looping
     call    nextForwardIndex                    ;; [5] Get next clockwise vertex
     ld      (candidateIndex),a                  ;; [4] Preserve the candidate index
     call    getPoint                            ;; [5] Resolve candidate vertex address
@@ -292,9 +287,11 @@ setup_forward_seek:
     ld      b,a                                 ;; [1] Preserve candidate Y
     ld      a,(geomTopY)                        ;; [4] Load top Y
     cp      b                                   ;; [1] Compare candidate Y with top Y
-    ;; Skip vertices that continue a horizontal top edge.
-    jr      z,setup_forward_skip                ;; [2/3] This candidate continues the top row
-
+    jr      nz,setup_forward_store              ;; [2/3] This candidate is not the top row
+    ld      a,(candidateIndex)                  ;; [4] Load horizontal-edge candidate
+    ld      (forwardVertex),a                   ;; [4] Move forward chain past it
+    jr      setup_forward_seek                  ;; [3] Seek the next candidate
+setup_forward_store:
     ;; The first candidate that leaves the top row defines the initial edge.
     ld      a,(forwardVertex)                   ;; [4] Load forward edge start index
     ld      (chainStart),a                      ;; [4] Set shared edge start
@@ -310,18 +307,11 @@ setup_forward_seek:
     ld      (forwardActive),a                   ;; [4] Mark forward edge active
     ret                                         ;; [3] Return to the main routine
 
-setup_forward_skip:
-    ;; Move the forward search past this top-row vertex.
-    ld      a,(candidateIndex)                  ;; [4] Load horizontal-edge candidate
-    ld      (forwardVertex),a                   ;; [4] Move forward chain past it
-    jr      setup_forward_seek                  ;; [3] Seek the next candidate
-
 setupBackwardChain:
     ;; Start from the top vertex and seek counter-clockwise to an edge
     ld      a,(topIndex)                        ;; [4] Load the top vertex index
     ld      (backwardVertex),a                  ;; [4] Initialize backward chain position
 setup_backward_seek:
-    ld      a,(backwardVertex)                  ;; [4] Load backward chain position
     call    nextBackwardIndex                   ;; [5] Get next counter-clockwise vertex
     ld      (candidateIndex),a                  ;; [4] Preserve candidate index
     call    getPoint                            ;; [5] Resolve candidate vertex address
@@ -331,9 +321,12 @@ setup_backward_seek:
     ld      b,a                                 ;; [1] Preserve candidate Y
     ld      a,(geomTopY)                        ;; [4] Load top Y
     cp      b                                   ;; [1] Compare candidate Y with top Y
-    ;; Skip vertices that continue a horizontal top edge.
-    jr      z,setup_backward_skip               ;; [2/3] This candidate continues the top row
+    jr      nz,setup_backward_store             ;; [2/3] This candidate is not the top row
+    ld      a,(candidateIndex)                  ;; [4] Load horizontal-edge candidate
+    ld      (backwardVertex),a                  ;; [4] Move backward chain past it
+    jr      setup_backward_seek                 ;; [3] Seek the next candidate
 
+setup_backward_store:
     ;; The first candidate that leaves the top row defines the initial edge.
     ld      a,(backwardVertex)                  ;; [4] Load backward edge start index
     ld      (chainStart),a                      ;; [4] Set shared edge start
@@ -349,11 +342,6 @@ setup_backward_seek:
     ld      (backwardActive),a                  ;; [4] Mark backward edge active
     ret                                         ;; [3] Return to the main routine
 
-setup_backward_skip:
-    ;; Move the backward search past this top-row vertex.
-    ld      a,(candidateIndex)                  ;; [4] Load horizontal-edge candidate
-    ld      (backwardVertex),a                  ;; [4] Move backward chain past it
-    jr      setup_backward_seek                 ;; [3] Seek the next candidate
 
 ;; Switch to the next non-horizontal edge when this chain reaches a vertex.
 updateForwardChain:
@@ -394,9 +382,9 @@ update_forward_horizontal:
     ld      a,(candidateIndex)                  ;; [4] Load horizontal candidate index
     ld      (forwardVertex),a                   ;; [4] Move forward vertex past it
     call    getPoint                            ;; [5] Resolve candidate vertex address
-    ld      e,(hl)                              ;; [2] Load candidate X low byte
+    ld      e,(hl)                              ;; [2] E = LSB X
     inc     hl                                  ;; [2] Advance to X high byte
-    ld      d,(hl)                              ;; [2] Load candidate X high byte
+    ld      d,(hl)                              ;; [2] DE = X
     ld      (edgeForward),de                    ;; [6] Set current forward edge X
     ;; Continue seeking until a non-horizontal edge is found
     jr      update_forward_seek                 ;; [3] Continue searching for a non-horizontal edge
@@ -452,9 +440,9 @@ update_backward_horizontal:
     ld      a,(candidateIndex)                  ;; [4] Load horizontal candidate index
     ld      (backwardVertex),a                  ;; [4] Move backward vertex past it
     call    getPoint                            ;; [5] Resolve candidate vertex address
-    ld      e,(hl)                              ;; [2] Load candidate X low byte
+    ld      e,(hl)                              ;; [2] E = LSB X
     inc     hl                                  ;; [2] Advance to X high byte
-    ld      d,(hl)                              ;; [2] Load candidate X high byte
+    ld      d,(hl)                              ;; [2] DE = X
     ld      (edgeBackward),de                   ;; [6] Set current backward edge X
     ;; Continue seeking until a non-horizontal edge is found
     jr      update_backward_seek                ;; [3] Continue searching for a non-horizontal edge
@@ -481,9 +469,9 @@ polygonSetupEdge:
     ;; Read the start vertex X/Y pair
     ld      a,(chainStart)                      ;; [4] Load edge start vertex index
     call    getPoint                            ;; [5] Resolve start vertex address
-    ld      e,(hl)                              ;; [2] Load start X low byte
+    ld      e,(hl)                              ;; [2] E = LSB X
     inc     hl                                  ;; [2] Advance to start X high byte
-    ld      d,(hl)                              ;; [2] Load start X high byte
+    ld      d,(hl)                              ;; [2] DE = X
     ld      (geomCurrentX),de                   ;; [6] Initialize edge current X
     inc     hl                                  ;; [2] Advance to start Y low byte
     ld      a,(hl)                              ;; [2] Load start Y
@@ -492,21 +480,20 @@ polygonSetupEdge:
     ;; Read the end vertex X/Y pair
     ld      a,(chainEnd)                        ;; [4] Load edge end vertex index
     call    getPoint                            ;; [5] Resolve end vertex address
-    ld      e,(hl)                              ;; [2] Load end X low byte
+    ld      e,(hl)                              ;; [2] E = LSB X
     inc     hl                                  ;; [2] Advance to end X high byte
-    ld      d,(hl)                              ;; [2] Load end X high byte
+    ld      d,(hl)                              ;; [2] DE = X
     ld      (geomEndX),de                       ;; [6] Store end X
-    inc     hl                                  ;; [2] Advance to end Y low byte
+    inc     hl                                  ;; [2] Advance to end Y low byte - Reset CF
     ld      a,(hl)                              ;; [2] Load end Y
     ld      (geomEndY),a                        ;; [4] Store end Y
 
     ;; Calculate signed endX - startX to determine absolute delta and direction
     ld      hl,(geomEndX)                       ;; [5] Load end X
     ld      de,(geomCurrentX)                   ;; [6] Load start X
-    or      a                                   ;; [1] Clear carry for signed subtraction
-    sbc     hl,de                               ;; [4] Calculate endX minus startX
+    sbc     hl,de                               ;; [4] Calculate endX minus startX (CF= 0 due to previous inc hl)
     ld      a,h                                 ;; [1] Inspect the signed result high byte
-    and     #0x80                               ;; [2] Test the sign bit
+    and     #0x80                               ;; [2] Test the sign bit of MSB
     jr      z,setup_positive_x                  ;; [2/3] Edge moves right or is vertical
     ld      a,#0xFF                             ;; [2] Select leftward X step
     ld      (geomStep),a                        ;; [4] Store signed step -1
@@ -515,30 +502,25 @@ polygonSetupEdge:
     ld      l,a                                 ;; [1] Store negated low byte
     ld      a,#0                                ;; [2] Prepare high-byte negation
     sbc     a,h                                 ;; [1] Negate high byte with carry
-    ld      h,a                                 ;; [1] Store absolute X high byte
+    ld      h,a                                 ;; [1] HL = absolute X 
     jr      setup_store_dx                      ;; [3] Store the absolute X delta
 setup_positive_x:
     ;; Positive or zero X delta moves the edge to the right
     ld      a,#1                                ;; [2] Select rightward X step
     ld      (geomStep),a                        ;; [4] Store signed step +1
 setup_store_dx:
-    ;; Store the absolute X distance used by the Bresenham loop
     ld      (geomDeltaX),hl                     ;; [5] Store absolute X delta
 
-    ;; Calculate the positive Y distance to the edge endpoint
-    ld      a,(geomEndY)                        ;; [4] Load end Y
-    ld      l,a                                 ;; [1] Place end Y in HL low byte
-    ld      h,#0                                ;; [2] Clear HL high byte
-    ld      a,(geomStartY)                      ;; [4] Load start Y
-    ld      e,a                                 ;; [1] Place start Y in DE low byte
-    ld      d,#0                                ;; [2] Clear DE high byte
-    or      a                                   ;; [1] Clear carry for unsigned subtraction
-    sbc     hl,de                               ;; [4] Calculate endY minus startY
-    ld      (geomDeltaY),hl                     ;; [5] Store positive Y delta
+    ;; Calculate positive Y distance as a byte-sized value
+    ld      a,(geomStartY)                      ;; [4] Load edge start Y
+    ld      b,a                                 ;; [1] Preserve start Y
+    ld      a,(geomEndY)                        ;; [4] Load edge end Y
+    sub     b                                   ;; [1] Calculate endY minus startY
+    ld      (geomDeltaY),a                      ;; [4] Store the Y delta low byte
 
     ;; Reset the error accumulator and write the complete edge state
-    ld      hl,#0                               ;; [3] Select zero error
-    ld      (geomError),hl                      ;; [5] Reset Bresenham error
+    xor     a                                   ;; [1] Select zero error
+    ld      (geomError),a                       ;; [4] Reset Bresenham error low byte
     ld      hl,(edgeOut)                        ;; [5] Point to edge state offset zero
     ld      de,(geomCurrentX)                   ;; [6] Load initial current X
     ld      (hl),e                              ;; [2] Store current X low byte
@@ -550,18 +532,14 @@ setup_store_dx:
     inc     hl                                  ;; [2] Advance to delta X high byte
     ld      (hl),d                              ;; [2] Store delta X high byte
     inc     hl                                  ;; [2] Advance to Y delta
-    ld      de,(geomDeltaY)                     ;; [6] Load Y delta
-    ld      (hl),e                              ;; [2] Store delta Y low byte
-    inc     hl                                  ;; [2] Advance to delta Y high byte
-    ld      (hl),d                              ;; [2] Store delta Y high byte
+    ld      a,(geomDeltaY)                      ;; [4] Load byte-sized Y delta
+    ld      (hl),a                              ;; [2] Store delta Y low byte
     inc     hl                                  ;; [2] Advance to signed X step
     ld      a,(geomStep)                        ;; [4] Load signed X step
     ld      (hl),a                              ;; [2] Store X step
     inc     hl                                  ;; [2] Advance to error low byte
-    ld      de,(geomError)                      ;; [6] Load reset error
-    ld      (hl),e                              ;; [2] Store error low byte
-    inc     hl                                  ;; [2] Advance to error high byte
-    ld      (hl),d                              ;; [2] Store error high byte
+    ld      a,(geomError)                       ;; [4] Load reset error
+    ld      (hl),a                              ;; [2] Store error low byte
     ld      hl,(setupEndY)                      ;; [5] Point to chain end-Y field
     ld      a,(geomEndY)                        ;; [4] Load edge end Y
     ;; Record the endpoint Y so chain update can detect edge completion
@@ -613,25 +591,22 @@ polygonAdvanceEdge:
     ld      b,(hl)                              ;; [2] Load delta X high byte
     ld      (geomDeltaX),bc                     ;; [6] Store absolute X delta
     inc     hl                                  ;; [2] Advance to delta Y low byte
-    ld      e,(hl)                              ;; [2] Load delta Y low byte
-    inc     hl                                  ;; [2] Advance to delta Y high byte
-    ld      d,(hl)                              ;; [2] Load delta Y high byte
-    ld      (geomDeltaY),de                     ;; [6] Store Y delta
-    inc     hl                                  ;; [2] Advance past signed X step low byte
+    ld      a,(hl)                              ;; [2] Load byte-sized delta Y
+    ld      (geomDeltaY),a                      ;; [4] Store Y delta low byte
+    inc     hl                                  ;; [2] Advance to signed X step
     inc     hl                                  ;; [2] Advance to error low byte
-    ld      a,(hl)                              ;; [2] Load error low byte
+    ld      a,(hl)                              ;; [2] Load byte-sized error
     ld      (geomError),a                       ;; [4] Store error low byte
-    inc     hl                                  ;; [2] Advance to error high byte
-    ld      a,(hl)                              ;; [2] Load error high byte
-    ld      (geomError+1),a                     ;; [4] Store error high byte
 
 advance_edge_loop:
-    ;; threshold = deltaY - error.
-    ld      hl,(geomDeltaY)                     ;; [5] Load Y delta
-    ld      de,(geomError)                      ;; [6] Load current Bresenham error
-    or      a                                   ;; [1] Clear carry for subtraction
-    sbc     hl,de                               ;; [4] Calculate threshold minus error
-    ld      (geomThreshold),hl                  ;; [5] Store threshold
+    ;; threshold = deltaY - error; both values fit in one byte.
+    ld      a,(geomError)                       ;; [4] Load byte-sized error
+    ld      b,a                                 ;; [1] Preserve error
+    ld      a,(geomDeltaY)                      ;; [4] Load byte-sized Y delta
+    sub     b                                   ;; [1] Calculate threshold minus error
+    ld      (geomThreshold),a                   ;; [4] Store threshold low byte
+    xor     a                                   ;; [1] Keep the shared word's high byte zero
+    ld      (geomThreshold+1),a                 ;; [4] Store threshold high byte
     ld      hl,(geomDeltaX)                     ;; [5] Reload absolute X delta
     ld      de,(geomThreshold)                  ;; [6] Reload threshold
     or      a                                   ;; [1] Clear carry for subtraction
@@ -647,11 +622,10 @@ advance_edge_loop:
     inc     hl                                  ;; [2] Advance to X high byte
     ld      a,(hl)                              ;; [2] Load current X high byte
     ld      d,a                                 ;; [1] Preserve X high byte
-    ;; The signed X-step field is at offset 6 in the edge state
+    ;; The signed X-step field is at offset 5 in the edge state
     inc     hl                                  ;; [2] Advance past delta X low byte
     inc     hl                                  ;; [2] Advance past delta X high byte
-    inc     hl                                  ;; [2] Advance past delta Y low byte
-    inc     hl                                  ;; [2] Advance past delta Y high byte
+    inc     hl                                  ;; [2] Advance past delta Y
     inc     hl                                  ;; [2] Advance to signed X step
     ld      a,(hl)                              ;; [2] Load signed X step
     cp      #1                                  ;; [2] Test whether step is right
@@ -666,25 +640,24 @@ advance_x_store:
     ld      (hl),e                              ;; [2] Store adjusted X low byte
     inc     hl                                  ;; [2] Advance to X high byte
     ld      (hl),d                              ;; [2] Store adjusted X high byte
-    ld      hl,#0                               ;; [3] Select reset error
-    ld      (geomError),hl                      ;; [5] Reset Bresenham error
+    xor     a                                   ;; [1] Select reset error
+    ld      (geomError),a                       ;; [4] Reset Bresenham error low byte
     ;; Continue until this edge's one-row Bresenham decision is resolved
     jp      advance_edge_loop                   ;; [3] Continue same-row edge advancement
 
 advance_error_only:
-    ;; Accumulate deltaX as the error for this row
-    ld      hl,(geomError)                      ;; [5] Load current error
-    ld      de,(geomDeltaX)                     ;; [6] Load absolute X delta
-    add     hl,de                               ;; [3] Accumulate X delta into error
-    ld      (geomError),hl                      ;; [5] Store updated error workspace
+    ;; The no-step branch guarantees deltaX + error is less than deltaY.
+    ld      a,(geomError)                       ;; [4] Load current byte-sized error
+    ld      b,a                                 ;; [1] Preserve current error
+    ld      a,(geomDeltaX)                      ;; [4] Load byte-sized remainder
+    add     a,b                                 ;; [1] Accumulate the error for this row
+    ld      (geomError),a                       ;; [4] Store updated error low byte
     ld      hl,(edgeOut)                        ;; [5] Point to edge state
-    ld      de,#7                               ;; [3] Select error-offset displacement
+    ld      de,#6                               ;; [3] Select error-offset displacement
     add     hl,de                               ;; [3] Point to edge error field
-    ld      de,(geomError)                      ;; [6] Load updated error
     ;; Store the updated error accumulator in the edge state
-    ld      (hl),e                              ;; [2] Store error low byte
-    inc     hl                                  ;; [2] Advance to error high byte
-    ld      (hl),d                              ;; [2] Store error high byte
+    ld      a,(geomError)                       ;; [4] Load updated error
+    ld      (hl),a                              ;; [2] Store error low byte
     ret                                         ;; [3] Finish edge advancement for this row
 
 drawSpan:
@@ -714,12 +687,12 @@ forwardEndY:      .ds 1                         ;; (1) End scanline of the forwa
 backwardEndY:     .ds 1                         ;; (1) End scanline of the backward edge
 setupState:       .ds 2                         ;; (2) Pointer to the edge record currently being set up
 setupEndY:        .ds 2                         ;; (2) End Y coordinate for the edge being set up
-;; Edge record layout (9 bytes):
+;; Edge record layout (7 bytes):
 ;; +0..1  Current X coordinate (i16)
 ;; +2..3  Absolute X distance (i16)
-;; +4..5  Y distance (i16)
-;; +6     X step: +1 or -1 (i8)
-;; +7..8  Bresenham error accumulator (i16)
-edgeForward:      .ds 9                         ;; (9) Forward-edge state using the layout above
-edgeBackward:     .ds 9                         ;; (9) Backward-edge state using the layout above
+;; +4     Y distance (u8)
+;; +5     X step: +1 or -1 (i8)
+;; +6     Error accumulator (u8)
+edgeForward:      .ds 7                         ;; (7) Forward-edge state using the layout above
+edgeBackward:     .ds 7                         ;; (7) Backward-edge state using the layout above
 edgeOut:          .ds 2                         ;; (2) Pointer to the edge record being written
