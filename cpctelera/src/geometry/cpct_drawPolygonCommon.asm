@@ -64,7 +64,6 @@
 ;;    Uses also cpct_drawLinexxx (+variables) and cpct_geomCommonVariables (+52)
 ;;
 ;; (start code)
-;;    NOP count includes each [5] CALL instruction; excludes the line subroutine itself.
 ;;    Case                                     | microSecs (us) 
 ;;   --------------------------------------------------------------------------------------
 ;;    N vertices polygon                       | ~(106xN + 27) NOPs + N calls to CallLineMethod
