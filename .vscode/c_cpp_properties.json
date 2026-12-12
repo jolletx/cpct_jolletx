@@ -1,17 +1,38 @@
 {
     "configurations": [
         {
+            "name": "Linux",
+            "includePath": [
+                "${default}",
+                "${workspaceFolder}/cpctelera/src/**"
+            ],
+            "defines": [
+                "_DEBUG",
+                "__z88dk_callee=",
+                "__z88dk_fastcall=",
+                "__naked=",
+                "__sdcccall(x)="
+            ],
+            "compilerPath": "/usr/bin/g++",
+            "cStandard": "c17",
+            "cppStandard": "c++17",
+            "intelliSenseMode": "linux-gcc-x64"
+        },
+        {
             "name": "Win32",
             "includePath": [
                 "${default}",
-                "D:\\dev\\cpct_jolletx\\cpctelera\\src\\**"
+                "${workspaceFolder}/cpctelera/src/**"
             ],
             "defines": [
                 "_DEBUG",
                 "UNICODE",
-                "_UNICODE"
+                "_UNICODE",
+                "__z88dk_callee=",
+                "__z88dk_fastcall=",
+                "__naked=",
+                "__sdcccall(x)="
             ],
-            "windowsSdkVersion": "10.0.26100.0",
             "compilerPath": "cl.exe",
             "cStandard": "c17",
             "cppStandard": "c++17",

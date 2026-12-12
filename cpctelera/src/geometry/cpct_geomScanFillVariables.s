@@ -47,9 +47,9 @@ sf_stack::                                      ;; Stack of points to fill horiz
 ;; Keep M1 symbols to build / link.
 ;; sf_newColorM1::               ;; M1 symbol for build/Link
 
-sf_newColorM1::   .ds 2                         ;; (4) new color values for sub pixel 0..3
-sf_newColorM0::   .ds 2                         ;; Direct access for M0 new_color
+sf_newColorM1::   .ds 2                         ;; (2) new color values for sub pixel 0..3
+sf_newColorM0::   .ds 2                         ;; (2) Direct access for M0 new_color (0..1)
 sf_newColorFull:: .db 0                         ;; (1) new color full octet for quick checks of octet
-sf_oldColorM1::   .ds 2                         ;; (4) old color values for sub pixel 0..3
-sf_oldColorM0::   .ds 2                         ;; Direct access for M0 old_color
+sf_oldColorM1::   .ds 2                         ;; (2) old color values for sub pixel 0..3
+sf_oldColorM0::   .ds 2                         ;; (2) Direct access for M0 old_color (0..1)
 sf_oldColorFull:: .db 0                         ;; (1) old color full octet for quick fill of octet
