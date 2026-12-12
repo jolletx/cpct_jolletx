@@ -33,7 +33,6 @@
 .globl geomEndY                     ;
 .globl geomStep                     ;
 .globl geomError                    ;
-.globl geomThreshold                ;
 
 ; Helper methods
 .globl cpct_bayerDrawHLineM1_asm    ; Draw an horizontal line based on bayer matrix
@@ -89,15 +88,21 @@
 ;;    AF, BC, DE, HL
 ;;
 ;; Required memory:
-;;    908 bytes code + 39 bytes data (+ cpct_geomCommonVariables + cpct_bayerVariables + cct_bayerHelpers)
+;;    888 bytes code + 39 bytes data (+ cpct_geomCommonVariables + cpct_bayerVariables + cct_bayerHelpers)
 ;;
-;; Time Measures: (does not include 35 us call to cpct_getScreenPtr_asm)
+;; Time Measures (estimated; excludes time spent inside external routines):
 ;; (start code)
-;;    Case / Coordinates                        | NOP (us)
-;;   ---------------------------------------------------------------------
-;;    Triangle  (0,0) (100,30) (30,100)         | ~XXX
-;;    Rectangle (0,0) (319,0) (319,199) (0,199) | ~XXX
-;;   ---------------------------------------------------------------------
+;;    Case / Coordinates                        | NOP (us) | Outside calls
+;;   ----------------------------------------------------------------------
+;;    Triangle  (0,0) (100,30) (30,100)         | ~32,000  | 202
+;;    Rectangle (0,0) (319,0) (319,199) (0,199) | ~50,000  | 402
+;;   ----------------------------------------------------------------------
+;;
+;; Outside-call breakdown (direct calls only; nested calls excluded):
+;;      cpct_compScreenLine_asm          1  Initial top scanline address
+;;      cpct_incScreenLine_asm         100  One per transition between scanlines
+;;      cpct_bayerDrawHLineM1_asm      101  One per scanline, including both ends
+;;      cpct_compareSigned16_asm       2xV  V = Nb vertex sharing the top scanline - 1
 ;; (end code)
 ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
 
@@ -283,8 +288,7 @@ setup_forward_seek:                   ; A = forwardVertex even when looping
     call    getPoint                            ;; [5] Resolve candidate vertex address
     inc     hl                                  ;; [2] Advance to candidate X high byte
     inc     hl                                  ;; [2] Advance to candidate Y low byte
-    ld      a,(hl)                              ;; [2] Load candidate Y
-    ld      b,a                                 ;; [1] Preserve candidate Y
+    ld      b,(hl)                              ;; [2] B = candidate Y
     ld      a,(geomTopY)                        ;; [4] Load top Y
     cp      b                                   ;; [1] Compare candidate Y with top Y
     jr      nz,setup_forward_store              ;; [2/3] This candidate is not the top row
@@ -317,8 +321,7 @@ setup_backward_seek:
     call    getPoint                            ;; [5] Resolve candidate vertex address
     inc     hl                                  ;; [2] Advance to candidate X high byte
     inc     hl                                  ;; [2] Advance to candidate Y low byte
-    ld      a,(hl)                              ;; [2] Load candidate Y
-    ld      b,a                                 ;; [1] Preserve candidate Y
+    ld      b,(hl)                              ;; [2] B =  candidate Y
     ld      a,(geomTopY)                        ;; [4] Load top Y
     cp      b                                   ;; [1] Compare candidate Y with top Y
     jr      nz,setup_backward_store             ;; [2/3] This candidate is not the top row
@@ -363,8 +366,7 @@ update_forward_seek:
     call    getPoint                            ;; [5] Resolve candidate vertex address
     inc     hl                                  ;; [2] Advance to candidate X high byte
     inc     hl                                  ;; [2] Advance to candidate Y low byte
-    ld      a,(hl)                              ;; [2] Load candidate Y
-    ld      b,a                                 ;; [1] Preserve candidate Y
+    ld      b,(hl)                              ;; [2] B = candidate Y
     ld      a,(geomCurrentY)                    ;; [4] Load current Y
     cp      b                                   ;; [1] Compare current Y with candidate Y
     ;; Cross a horizontal segment at the vertex by updating its X coordinate.
@@ -421,8 +423,7 @@ update_backward_seek:
     call    getPoint                            ;; [5] Resolve candidate vertex address
     inc     hl                                  ;; [2] Advance to candidate X high byte
     inc     hl                                  ;; [2] Advance to candidate Y low byte
-    ld      a,(hl)                              ;; [2] Load candidate Y
-    ld      b,a                                 ;; [1] Preserve candidate Y
+    ld      b,(hl)                              ;; [2] B = candidate Y
     ld      a,(geomCurrentY)                    ;; [4] Load current Y
     cp      b                                   ;; [1] Compare current Y with candidate Y
     ;; Cross a horizontal segment at the vertex by updating its X coordinate
@@ -495,7 +496,7 @@ polygonSetupEdge:
     ld      a,h                                 ;; [1] Inspect the signed result high byte
     and     #0x80                               ;; [2] Test the sign bit of MSB
     jr      z,setup_positive_x                  ;; [2/3] Edge moves right or is vertical
-    ld      a,#0xFF                             ;; [2] Select leftward X step
+    ld      a,#0x01                             ;; [2] Select leftward X step flag
     ld      (geomStep),a                        ;; [4] Store signed step -1
     xor     a                                   ;; [1] Clear A for 16-bit negation
     sub     l                                   ;; [1] Negate low byte
@@ -506,7 +507,7 @@ polygonSetupEdge:
     jr      setup_store_dx                      ;; [3] Store the absolute X delta
 setup_positive_x:
     ;; Positive or zero X delta moves the edge to the right
-    ld      a,#1                                ;; [2] Select rightward X step
+    xor     a                                   ;; [1] A = 0 = rightward X step
     ld      (geomStep),a                        ;; [4] Store signed step +1
 setup_store_dx:
     ld      (geomDeltaX),hl                     ;; [5] Store absolute X delta
@@ -586,30 +587,28 @@ polygonAdvanceEdge:
     ld      (edgeOut),hl                        ;; [5] Preserve edge-state pointer
     inc     hl                                  ;; [2] Advance past current X low byte
     inc     hl                                  ;; [2] Advance past current X high byte
-    ld      c,(hl)                              ;; [2] Load delta X low byte
+    ld      c,(hl)                              ;; [2] C = delta X LSB
     inc     hl                                  ;; [2] Advance to delta X high byte
-    ld      b,(hl)                              ;; [2] Load delta X high byte
-    ld      (geomDeltaX),bc                     ;; [6] Store absolute X delta
-    inc     hl                                  ;; [2] Advance to delta Y low byte
-    ld      a,(hl)                              ;; [2] Load byte-sized delta Y
-    ld      (geomDeltaY),a                      ;; [4] Store Y delta low byte
+    ld      b,(hl)                              ;; [2] BC = Delta X
+    ld      (geomDeltaX),bc                     ;; [6] Set absolute X delta for computation
+    inc     hl                                  ;; [2] Advance to delta Y 
+    ld      a,(hl)                              ;; [2] A = delta Y
+    ld      (geomDeltaY),a                      ;; [4] Set delta Y for computation
     inc     hl                                  ;; [2] Advance to signed X step
     inc     hl                                  ;; [2] Advance to error low byte
-    ld      a,(hl)                              ;; [2] Load byte-sized error
-    ld      (geomError),a                       ;; [4] Store error low byte
+    ld      a,(hl)                              ;; [2] A = byte-sized error
+    ld      (geomError),a                       ;; [4] Set error for computation
 
 advance_edge_loop:
-    ;; threshold = deltaY - error; both values fit in one byte.
-    ld      a,(geomError)                       ;; [4] Load byte-sized error
-    ld      b,a                                 ;; [1] Preserve error
-    ld      a,(geomDeltaY)                      ;; [4] Load byte-sized Y delta
-    sub     b                                   ;; [1] Calculate threshold minus error
-    ld      (geomThreshold),a                   ;; [4] Store threshold low byte
-    xor     a                                   ;; [1] Keep the shared word's high byte zero
-    ld      (geomThreshold+1),a                 ;; [4] Store threshold high byte
-    ld      hl,(geomDeltaX)                     ;; [5] Reload absolute X delta
-    ld      de,(geomThreshold)                  ;; [6] Reload threshold
-    or      a                                   ;; [1] Clear carry for subtraction
+    ;; threshold = deltaY - error;
+    ld      a,(geomError)                       ;; [4] A = byte-sized error
+    ld      b,a                                 ;; [1] B = A
+    ld      a,(geomDeltaY)                      ;; [4] A = Delta Y
+    sub     b                                   ;; [1] Compute threshold = delta Y - error
+    ld      e,a                                 ;; [1] E = threshold
+    xor     a                                   ;; [1] A = 0 , CF = 0
+    ld      d,a                                 ;; [1] DE = Threshold (16bits)
+    ld      hl,(geomDeltaX)                     ;; [5] HL = absolute X delta
     sbc     hl,de                               ;; [4] Compare remaining X and threshold
     ;; If deltaX < threshold, only the error accumulator advances.
     jr      c,advance_error_only                ;; [2/3] No X step is required for this row
@@ -617,18 +616,16 @@ advance_edge_loop:
     ;; The major-axis threshold is crossed: consume it and adjust X
     ld      (geomDeltaX),hl                     ;; [5] Store reduced X delta
     ld      hl,(edgeOut)                        ;; [5] Point to current edge X
-    ld      a,(hl)                              ;; [2] Load current X low byte
-    ld      e,a                                 ;; [1] Preserve X low byte
+    ld      e,(hl)                              ;; [2] Load current X low byte
     inc     hl                                  ;; [2] Advance to X high byte
-    ld      a,(hl)                              ;; [2] Load current X high byte
-    ld      d,a                                 ;; [1] Preserve X high byte
+    ld      d,(hl)                              ;; [2] DE = X
     ;; The signed X-step field is at offset 5 in the edge state
     inc     hl                                  ;; [2] Advance past delta X low byte
     inc     hl                                  ;; [2] Advance past delta X high byte
     inc     hl                                  ;; [2] Advance past delta Y
     inc     hl                                  ;; [2] Advance to signed X step
     ld      a,(hl)                              ;; [2] Load signed X step
-    cp      #1                                  ;; [2] Test whether step is right
+    or      a                                   ;; [1] Test whether step is right
     jr      z,advance_x_right                   ;; [2/3] Increment X for rightward edge
     dec     de                                  ;; [2] Decrement X for leftward edge
     jr      advance_x_store                     ;; [3] Store adjusted X
@@ -648,7 +645,7 @@ advance_x_store:
 advance_error_only:
     ;; The no-step branch guarantees deltaX + error is less than deltaY.
     ld      a,(geomError)                       ;; [4] Load current byte-sized error
-    ld      b,a                                 ;; [1] Preserve current error
+    ld      b,a                                 ;; [1] Store in B
     ld      a,(geomDeltaX)                      ;; [4] Load byte-sized remainder
     add     a,b                                 ;; [1] Accumulate the error for this row
     ld      (geomError),a                       ;; [4] Store updated error low byte
@@ -656,7 +653,6 @@ advance_error_only:
     ld      de,#6                               ;; [3] Select error-offset displacement
     add     hl,de                               ;; [3] Point to edge error field
     ;; Store the updated error accumulator in the edge state
-    ld      a,(geomError)                       ;; [4] Load updated error
     ld      (hl),a                              ;; [2] Store error low byte
     ret                                         ;; [3] Finish edge advancement for this row
 
@@ -687,12 +683,11 @@ forwardEndY:      .ds 1                         ;; (1) End scanline of the forwa
 backwardEndY:     .ds 1                         ;; (1) End scanline of the backward edge
 setupState:       .ds 2                         ;; (2) Pointer to the edge record currently being set up
 setupEndY:        .ds 2                         ;; (2) End Y coordinate for the edge being set up
-;; Edge record layout (7 bytes):
-;; +0..1  Current X coordinate (i16)
-;; +2..3  Absolute X distance (i16)
-;; +4     Y distance (u8)
-;; +5     X step: +1 or -1 (i8)
-;; +6     Error accumulator (u8)
-edgeForward:      .ds 7                         ;; (7) Forward-edge state using the layout above
-edgeBackward:     .ds 7                         ;; (7) Backward-edge state using the layout above
-edgeOut:          .ds 2                         ;; (2) Pointer to the edge record being written
+edgeForward:      ;; Forward-edge state
+                  .ds 2                         ;; (2) Current X Coordinate (i16)
+                  .ds 2                         ;; (2) Absolute X distance  (i16)
+                  .ds 1                         ;; (1) Y Distance            (u8)
+                  .ds 1                         ;; (1) X Step flag (0:Right 1:Left))
+                  .ds 1                         ;; (1) Error accumulator     (u8)
+edgeBackward:     .ds 7                         ;; (7) Backward-edge state using same layout
+edgeOut:          .ds 2                         ;; (2) Pointer to the edge record being written (forward or backward)
